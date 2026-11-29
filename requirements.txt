@@ -1,0 +1,57 @@
+# ─────────────────────────────────────────────
+# Dépendances communes aux deux notebooks
+# ─────────────────────────────────────────────
+
+# Vision & traitement d'image
+opencv-python>=4.8.0
+numpy>=1.24.0
+matplotlib>=3.7.0
+scipy>=1.11.0
+Pillow>=10.0.0
+
+# ─────────────────────────────────────────────
+# Notebook 1 — Optical Flow classique
+# (analyse_video_opticalflow_notebook.ipynb)
+# ─────────────────────────────────────────────
+
+pandas>=2.0.0          # export CSV des signaux
+
+# ─────────────────────────────────────────────
+# Notebook 2 — RAFT + Deep Learning
+# (analyse_video_raft_notebook.ipynb)
+# ─────────────────────────────────────────────
+
+# Deep Learning
+torch>=2.1.0           # RAFT, MiDaS, ViT
+torchvision>=0.16.0    # transforms image
+
+# Modèles HuggingFace
+transformers>=4.38.0   # ViT (google/vit-base-patch16-224)
+
+# Flux optique deep learning
+# RAFT : cloner le dépôt officiel et ajouter RAFT/core au sys.path
+# → git clone https://github.com/princeton-vl/RAFT.git
+# → télécharger les poids : bash RAFT/download_models.sh
+# (aucun package PyPI — import manuel via sys.path)
+
+# Tracking multi-objets
+deep-sort-realtime>=1.3.2   # DeepSORT tracker
+
+# Détection d'objets
+ultralytics>=8.0.0           # YOLOv8 (yolov8n.pt téléchargé automatiquement)
+
+# Visualisation interactive
+plotly>=5.18.0               # trajectoires 3D animées
+
+# ─────────────────────────────────────────────
+# Optionnel — environnement Jupyter
+# ─────────────────────────────────────────────
+jupyter>=1.0.0
+ipywidgets>=8.0.0
+ipython>=8.0.0
+
+# ─────────────────────────────────────────────
+# Script squelette + DTW (src/analyse_skeleton_dtw.py)
+# ─────────────────────────────────────────────
+mediapipe>=0.10.0
+fastdtw>=0.3.4

@@ -1,0 +1,3133 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OptFlow — Analyse du mouvement vidéo</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600&family=Space+Grotesk:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg0: #0a0c10;
+    --bg1: #0f1218;
+    --bg2: #141820;
+    --bg3: #1c2230;
+    --border: rgba(99,180,255,0.1);
+    --border-bright: rgba(99,180,255,0.25);
+    --accent: #3b9eff;
+    --accent2: #00e5c0;
+    --accent3: #ff6b6b;
+    --accent4: #ffd166;
+    --accent5: #a78bfa;
+    --text0: #e8edf5;
+    --text1: #8b9ab0;
+    --text2: #4a5568;
+    --font-mono: 'JetBrains Mono', monospace;
+    --font-ui: 'Space Grotesk', sans-serif;
+    --r: 6px;
+    --r2: 10px;
+    --shadow: 0 4px 24px rgba(0,0,0,0.4);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg0);
+    color: var(--text0);
+    font-family: var(--font-ui);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── Scanline overlay ── */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.03) 2px,
+      rgba(0,0,0,0.03) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* ── Header ── */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 28px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg1);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .logo-icon {
+    width: 32px; height: 32px;
+    background: var(--accent);
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .logo-icon::after {
+    content: '';
+    position: absolute;
+    width: 200%; height: 8px;
+    background: rgba(255,255,255,0.3);
+    transform: rotate(-30deg);
+    animation: shine 3s infinite;
+  }
+
+  @keyframes shine {
+    0% { top: -100%; }
+    100% { top: 200%; }
+  }
+
+  .logo-icon svg { width: 18px; height: 18px; fill: white; }
+
+  .logo-name {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    font-size: 16px;
+    letter-spacing: -0.5px;
+    color: var(--text0);
+  }
+  .logo-name span { color: var(--accent); }
+
+  .header-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text2);
+  }
+
+  .dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--accent2);
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  /* ── Layout ── */
+  .layout {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    min-height: calc(100vh - 61px);
+  }
+
+  /* ── Sidebar ── */
+  .sidebar {
+    background: var(--bg1);
+    border-right: 1px solid var(--border);
+    padding: 20px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .sidebar-section {
+    padding: 6px 16px 2px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    color: var(--text2);
+    text-transform: uppercase;
+    margin-top: 12px;
+  }
+  .sidebar-section:first-child { margin-top: 0; }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 16px;
+    cursor: pointer;
+    border-radius: 0;
+    transition: background 0.15s;
+    border-left: 2px solid transparent;
+    font-size: 13px;
+    color: var(--text1);
+    user-select: none;
+  }
+
+  .nav-item:hover { background: var(--bg2); color: var(--text0); }
+
+  .nav-item.active {
+    background: rgba(59,158,255,0.08);
+    border-left-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .nav-item.active .nav-badge { background: var(--accent); color: white; }
+
+  .nav-icon {
+    width: 16px; height: 16px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+
+  .nav-badge {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--bg3);
+    color: var(--text2);
+  }
+
+  .sidebar-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 10px 16px;
+  }
+
+  /* ── Main content ── */
+  .main {
+    background: var(--bg0);
+    padding: 28px;
+    overflow-y: auto;
+  }
+
+  /* ── Panels ── */
+  .panel { display: none; }
+  .panel.active { display: block; animation: fadeIn 0.2s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  /* ── Panel header ── */
+  .panel-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-bottom: 24px;
+    gap: 16px;
+  }
+
+  .panel-title {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text0);
+    letter-spacing: -0.3px;
+  }
+
+  .panel-subtitle {
+    font-size: 12px;
+    color: var(--text1);
+    margin-top: 3px;
+    font-family: var(--font-mono);
+  }
+
+  /* ── Cards ── */
+  .card {
+    background: var(--bg1);
+    border: 1px solid var(--border);
+    border-radius: var(--r2);
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+
+  .card-title {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--text2);
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .card-title::before {
+    content: '';
+    display: inline-block;
+    width: 3px; height: 12px;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+
+  /* ── Grid layouts ── */
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+
+  /* ── Metric cards ── */
+  .metric-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .metric-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    color: var(--text2);
+  }
+
+  .metric-value {
+    font-family: var(--font-mono);
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--text0);
+    letter-spacing: -1px;
+  }
+
+  .metric-value .unit {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text1);
+    margin-left: 3px;
+    letter-spacing: 0;
+  }
+
+  .metric-sub {
+    font-size: 11px;
+    color: var(--text1);
+    margin-top: 2px;
+  }
+
+  .metric-trend-up { color: var(--accent2); }
+  .metric-trend-down { color: var(--accent3); }
+
+  /* ── Canvas / chart area ── */
+  .chart-container {
+    position: relative;
+    background: var(--bg2);
+    border-radius: var(--r);
+    padding: 4px;
+    overflow: hidden;
+  }
+
+  canvas { display: block; width: 100%; }
+
+  /* ── Config controls ── */
+  .config-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+
+  .config-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .config-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text1);
+    letter-spacing: 0.5px;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 3px;
+    background: var(--bg3);
+    border-radius: 2px;
+    outline: none;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 13px; height: 13px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+  }
+
+  input[type="number"],
+  input[type="text"],
+  select {
+    background: var(--bg2);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r);
+    color: var(--text0);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 7px 10px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  input[type="number"]:focus,
+  input[type="text"]:focus,
+  select:focus { border-color: var(--accent); }
+
+  select { cursor: pointer; }
+
+  select option { background: var(--bg2); }
+
+  /* ── Buttons ── */
+  .btn {
+    font-family: var(--font-ui);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 8px 16px;
+    border-radius: var(--r);
+    border: 1px solid var(--border-bright);
+    cursor: pointer;
+    transition: all 0.15s;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: transparent;
+    color: var(--text0);
+  }
+
+  .btn:hover { background: var(--bg3); border-color: var(--accent); color: var(--accent); }
+  .btn:active { transform: scale(0.98); }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #0a0c10;
+    font-weight: 600;
+  }
+  .btn-primary:hover { background: #5aafff; border-color: #5aafff; color: #0a0c10; }
+
+  .btn-danger {
+    border-color: var(--accent3);
+    color: var(--accent3);
+  }
+  .btn-danger:hover { background: rgba(255,107,107,0.1); }
+
+  .btn-group {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* ── Upload zone ── */
+  .upload-zone {
+    border: 1.5px dashed var(--border-bright);
+    border-radius: var(--r2);
+    padding: 40px 24px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    background: rgba(59,158,255,0.02);
+  }
+
+  .upload-zone:hover, .upload-zone.dragover {
+    border-color: var(--accent);
+    background: rgba(59,158,255,0.05);
+  }
+
+  .upload-icon {
+    font-size: 36px;
+    margin-bottom: 12px;
+    display: block;
+  }
+
+  .upload-text {
+    font-size: 14px;
+    color: var(--text1);
+  }
+
+  .upload-text strong {
+    color: var(--accent);
+    display: block;
+    margin-bottom: 4px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .upload-meta {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text2);
+    margin-top: 8px;
+  }
+
+  input[type="file"] { display: none; }
+
+  /* ── Video preview ── */
+  .video-wrap {
+    position: relative;
+    border-radius: var(--r);
+    overflow: hidden;
+    background: #000;
+  }
+
+  video, .video-canvas {
+    width: 100%;
+    display: block;
+    border-radius: var(--r);
+  }
+
+  .video-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: var(--r);
+  }
+
+  /* ── ROI selector ── */
+  .roi-canvas-wrap {
+    position: relative;
+    display: inline-block;
+    cursor: crosshair;
+    user-select: none;
+  }
+
+  .roi-canvas-wrap canvas {
+    display: block;
+  }
+
+  /* ── Progress bar ── */
+  .progress-bar {
+    height: 3px;
+    background: var(--bg3);
+    border-radius: 2px;
+    overflow: hidden;
+    margin: 12px 0;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    border-radius: 2px;
+    transition: width 0.1s;
+    width: 0%;
+  }
+
+  /* ── Signal canvas specific ── */
+  .signal-canvas-wrap {
+    background: var(--bg2);
+    border-radius: var(--r);
+    padding: 12px;
+    position: relative;
+  }
+
+  /* ── Method tabs ── */
+  .method-tabs {
+    display: flex;
+    gap: 2px;
+    background: var(--bg2);
+    padding: 3px;
+    border-radius: var(--r);
+    margin-bottom: 16px;
+    width: fit-content;
+  }
+
+  .method-tab {
+    padding: 6px 14px;
+    font-size: 12px;
+    font-family: var(--font-mono);
+    border-radius: 4px;
+    cursor: pointer;
+    color: var(--text1);
+    transition: all 0.15s;
+    user-select: none;
+  }
+
+  .method-tab.active {
+    background: var(--bg1);
+    color: var(--accent);
+    border: 1px solid var(--border-bright);
+  }
+
+  /* ── Compare panels ── */
+  .compare-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .compare-item {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    padding: 14px;
+  }
+
+  .compare-item-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text2);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .compare-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+  }
+
+  /* ── Phase visualization ── */
+  .phase-bar {
+    height: 28px;
+    border-radius: var(--r);
+    overflow: hidden;
+    display: flex;
+    margin: 8px 0;
+  }
+
+  .phase-segment {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    transition: flex 0.3s;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  /* ── Heatmap ── */
+  .heatmap-canvas {
+    border-radius: var(--r);
+    overflow: hidden;
+  }
+
+  /* ── Status badge ── */
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 3px 8px;
+    border-radius: 3px;
+  }
+
+  .status-badge.ready { background: rgba(0,229,192,0.1); color: var(--accent2); border: 1px solid rgba(0,229,192,0.2); }
+  .status-badge.idle { background: var(--bg3); color: var(--text2); }
+  .status-badge.running { background: rgba(59,158,255,0.1); color: var(--accent); border: 1px solid var(--border-bright); }
+  .status-badge.error { background: rgba(255,107,107,0.1); color: var(--accent3); }
+
+  /* ── Log console ── */
+  .log-console {
+    background: var(--bg0);
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    padding: 12px 14px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text1);
+    max-height: 140px;
+    overflow-y: auto;
+    line-height: 1.7;
+  }
+
+  .log-console .log-line { display: block; }
+  .log-console .log-info { color: var(--accent); }
+  .log-console .log-ok { color: var(--accent2); }
+  .log-console .log-warn { color: var(--accent4); }
+  .log-console .log-err { color: var(--accent3); }
+
+  /* ── Trajectory 3D ── */
+  #traj3d-canvas {
+    width: 100%;
+    background: var(--bg2);
+    border-radius: var(--r);
+    cursor: grab;
+  }
+  #traj3d-canvas:active { cursor: grabbing; }
+
+  /* ── Tooltip ── */
+  .tooltip-box {
+    position: absolute;
+    background: var(--bg1);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r);
+    padding: 6px 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text0);
+    pointer-events: none;
+    display: none;
+    z-index: 50;
+    white-space: nowrap;
+    box-shadow: var(--shadow);
+  }
+
+  /* ── Correlation matrix ── */
+  .corr-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 4px;
+    height: 44px;
+    width: 100%;
+    transition: background 0.2s;
+  }
+
+  /* ── Scrollbar ── */
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: var(--bg0); }
+  ::-webkit-scrollbar-thumb { background: var(--bg3); border-radius: 2px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text2); }
+
+  /* ── Responsive ── */
+  @media (max-width: 900px) {
+    .grid-2, .grid-3, .grid-4, .compare-grid { grid-template-columns: 1fr; }
+    .layout { grid-template-columns: 1fr; }
+    .sidebar { flex-direction: row; flex-wrap: wrap; border-right: none; border-bottom: 1px solid var(--border); padding: 8px; }
+    .sidebar-section { display: none; }
+    .sidebar-divider { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ── Header ── -->
+<header class="header">
+  <div class="logo">
+    <div class="logo-icon">
+      <svg viewBox="0 0 24 24"><path d="M12 2L2 7v10l10 5 10-5V7L12 2zm0 2.18L20 8.5v7l-8 4-8-4v-7l8-4.32z"/></svg>
+    </div>
+    <span class="logo-name">Opt<span>Flow</span></span>
+  </div>
+  <div class="header-meta">
+    <div class="dot"></div>
+    <span id="header-status">Prêt — chargez une vidéo</span>
+    <span id="video-name" style="color:var(--text1); margin-left:8px;"></span>
+  </div>
+</header>
+
+<!-- ── Layout ── -->
+<div class="layout">
+
+  <!-- Sidebar -->
+  <nav class="sidebar">
+    <div class="sidebar-section">Analyse</div>
+    <div class="nav-item active" data-panel="home" onclick="switchPanel(this)">
+      <span class="nav-icon">▣</span> Accueil &amp; config
+    </div>
+    <div class="nav-item" data-panel="farneback" onclick="switchPanel(this)">
+      <span class="nav-icon">≋</span> Farneback (dense)
+    </div>
+    <div class="nav-item" data-panel="lk" onclick="switchPanel(this)">
+      <span class="nav-icon">·</span> Lucas-Kanade (sparse)
+    </div>
+    <div class="nav-item" data-panel="raft" onclick="switchPanel(this)">
+      <span class="nav-icon">⊞</span> RAFT (deep)
+      <span class="nav-badge">DL</span>
+    </div>
+
+    <div class="sidebar-divider"></div>
+    <div class="sidebar-section">Features</div>
+    <div class="nav-item" data-panel="phases" onclick="switchPanel(this)">
+      <span class="nav-icon">↕</span> Phases conc./exc.
+    </div>
+    <div class="nav-item" data-panel="heatmap" onclick="switchPanel(this)">
+      <span class="nav-icon">▦</span> Heatmap mouvement
+    </div>
+    <div class="nav-item" data-panel="multiroi" onclick="switchPanel(this)">
+      <span class="nav-icon">⊡</span> Multi-ROI &amp; corrél.
+    </div>
+    <div class="nav-item" data-panel="bgs" onclick="switchPanel(this)">
+      <span class="nav-icon">◨</span> Soustraction fond
+    </div>
+    <div class="nav-item" data-panel="traj3d" onclick="switchPanel(this)">
+      <span class="nav-icon">⬡</span> Trajectoire 3D
+      <span class="nav-badge">ViT+MiDaS</span>
+    </div>
+    <div class="nav-item" data-panel="deepsort" onclick="switchPanel(this)">
+      <span class="nav-icon">◈</span> DeepSORT multi-obj.
+      <span class="nav-badge">ML</span>
+    </div>
+
+    <div class="sidebar-divider"></div>
+    <div class="sidebar-section">Comparaison</div>
+    <div class="nav-item" data-panel="compare" onclick="switchPanel(this)">
+      <span class="nav-icon">⇌</span> Comparer méthodes
+    </div>
+    <div class="nav-item" data-panel="dashboard" onclick="switchPanel(this)">
+      <span class="nav-icon">◉</span> Dashboard global
+    </div>
+  </nav>
+
+  <!-- Main -->
+  <main class="main">
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: HOME & CONFIG
+    ══════════════════════════════════════════════════ -->
+    <div class="panel active" id="panel-home">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Configuration</div>
+          <div class="panel-subtitle">Charger une vidéo et configurer les hyperparamètres</div>
+        </div>
+        <span class="status-badge idle" id="home-status-badge">Idle</span>
+      </div>
+
+      <!-- Upload -->
+      <div class="card">
+        <div class="card-title">Source vidéo</div>
+        <label class="upload-zone" id="upload-zone" for="video-input">
+          <span class="upload-icon">⏏</span>
+          <div class="upload-text">
+            <strong>Glissez une vidéo ici</strong>
+            ou cliquez pour parcourir
+          </div>
+          <div class="upload-meta">MP4 · AVI · MOV · WebM — max 500MB</div>
+        </label>
+        <input type="file" id="video-input" accept="video/*">
+      </div>
+
+      <!-- Video preview + ROI selector -->
+      <div id="video-preview-section" style="display:none">
+        <div class="grid-2" style="margin-bottom:16px">
+          <div class="card">
+            <div class="card-title">Aperçu vidéo</div>
+            <div class="video-wrap">
+              <video id="preview-video" controls muted playsinline></video>
+            </div>
+            <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+              <div class="metric-card" style="flex:1; min-width:80px;">
+                <div class="metric-label">FPS</div>
+                <div class="metric-value" id="meta-fps">—</div>
+              </div>
+              <div class="metric-card" style="flex:1; min-width:80px;">
+                <div class="metric-label">Frames</div>
+                <div class="metric-value" id="meta-frames">—</div>
+              </div>
+              <div class="metric-card" style="flex:1; min-width:80px;">
+                <div class="metric-label">Durée</div>
+                <div class="metric-value" id="meta-duration">—</div>
+              </div>
+              <div class="metric-card" style="flex:1; min-width:80px;">
+                <div class="metric-label">Résolution</div>
+                <div class="metric-value" style="font-size:14px;" id="meta-res">—</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">Sélection ROI</div>
+            <p style="font-size:12px; color:var(--text1); margin-bottom:10px;">Cliquez-glissez sur la première frame pour définir la zone d'analyse</p>
+            <div class="roi-canvas-wrap" id="roi-wrap">
+              <canvas id="roi-canvas" style="border-radius:var(--r); max-width:100%;"></canvas>
+            </div>
+            <div style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <span class="status-badge" id="roi-badge" style="background:rgba(255,209,102,0.1);color:var(--accent4);border:1px solid rgba(255,209,102,0.2);">Aucune ROI</span>
+              <span id="roi-coords" style="font-family:var(--font-mono); font-size:11px; color:var(--text2);"></span>
+              <button class="btn" onclick="clearROI()" style="margin-left:auto; font-size:12px; padding:5px 10px;">✕ Effacer</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hyperparamètres -->
+        <div class="card">
+          <div class="card-title">Hyperparamètres Farneback</div>
+          <div class="config-grid">
+            <div class="config-field">
+              <div class="config-label">pyr_scale — <span id="val-pyrscale">0.5</span></div>
+              <input type="range" min="0.1" max="0.9" step="0.1" value="0.5" id="param-pyrscale" oninput="document.getElementById('val-pyrscale').textContent=this.value">
+            </div>
+            <div class="config-field">
+              <div class="config-label">levels — <span id="val-levels">3</span></div>
+              <input type="range" min="1" max="6" step="1" value="3" id="param-levels" oninput="document.getElementById('val-levels').textContent=this.value">
+            </div>
+            <div class="config-field">
+              <div class="config-label">winsize — <span id="val-winsize">15</span></div>
+              <input type="range" min="5" max="35" step="2" value="15" id="param-winsize" oninput="document.getElementById('val-winsize').textContent=this.value">
+            </div>
+            <div class="config-field">
+              <div class="config-label">iterations — <span id="val-iters">3</span></div>
+              <input type="range" min="1" max="10" step="1" value="3" id="param-iters" oninput="document.getElementById('val-iters').textContent=this.value">
+            </div>
+            <div class="config-field">
+              <div class="config-label">poly_n — <span id="val-polyn">5</span></div>
+              <input type="range" min="3" max="9" step="2" value="5" id="param-polyn" oninput="document.getElementById('val-polyn').textContent=this.value">
+            </div>
+            <div class="config-field">
+              <div class="config-label">poly_sigma — <span id="val-polysigma">1.2</span></div>
+              <input type="range" min="0.5" max="3" step="0.1" value="1.2" id="param-polysigma" oninput="document.getElementById('val-polysigma').textContent=parseFloat(this.value).toFixed(1)">
+            </div>
+          </div>
+          <div class="config-grid" style="margin-top:10px;">
+            <div class="config-field">
+              <div class="config-label">MAX_FRAMES</div>
+              <input type="number" value="300" id="param-maxframes" min="50" step="50">
+            </div>
+            <div class="config-field">
+              <div class="config-label">AUTO_STRIDE target diff</div>
+              <input type="number" value="3.0" id="param-targetdiff" min="0.5" step="0.5">
+            </div>
+            <div class="config-field">
+              <div class="config-label">Tracker type</div>
+              <select id="param-tracker">
+                <option value="CSRT">CSRT (précis)</option>
+                <option value="KCF">KCF (rapide)</option>
+              </select>
+            </div>
+            <div class="config-field">
+              <div class="config-label">SavGol window</div>
+              <input type="number" value="11" id="param-savgol" min="5" step="2">
+            </div>
+          </div>
+        </div>
+
+        <!-- Stride adaptatif info -->
+        <div class="card" id="stride-card" style="display:none;">
+          <div class="card-title">Stride adaptatif</div>
+          <div class="grid-4">
+            <div class="metric-card">
+              <div class="metric-label">diff médiane/frame</div>
+              <div class="metric-value" id="stride-diff">—</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">AUTO_STRIDE</div>
+              <div class="metric-value" id="stride-val" style="color:var(--accent2)">—</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">paires RAFT</div>
+              <div class="metric-value" id="stride-pairs">—</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">diff strided</div>
+              <div class="metric-value" id="stride-strided">—</div>
+            </div>
+          </div>
+          <div class="signal-canvas-wrap" style="margin-top:14px;">
+            <canvas id="stride-chart" height="80"></canvas>
+          </div>
+        </div>
+
+        <!-- Log + Run button -->
+        <div class="card">
+          <div class="card-title">Console</div>
+          <div class="log-console" id="log-console">
+            <span class="log-line log-info">// OptFlow prêt. Chargez une vidéo pour commencer.</span>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+          <div class="btn-group" style="margin-top:12px;">
+            <button class="btn btn-primary" onclick="runAnalysis()">▶ Lancer l'analyse</button>
+            <button class="btn" onclick="extractFrames()">⟳ Extraire les frames</button>
+            <button class="btn btn-danger" onclick="resetAll()">↺ Reset</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: FARNEBACK
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-farneback">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Farneback — Flux optique dense</div>
+          <div class="panel-subtitle">Calcul (dx, dy) pour chaque pixel · Polynomial expansion · ROI tracking</div>
+        </div>
+        <span class="status-badge idle" id="farneback-status">En attente d'analyse</span>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="metric-card">
+          <div class="metric-label">Répétitions</div>
+          <div class="metric-value" id="fb-reps">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Cadence</div>
+          <div class="metric-value" id="fb-cadence">— <span class="unit">reps/min</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Durée moy./rep</div>
+          <div class="metric-value" id="fb-avgdur">— <span class="unit">s</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Magnitude moy.</div>
+          <div class="metric-value" id="fb-avgmag">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Signal de mouvement — ROI</div>
+        <div class="signal-canvas-wrap" style="position:relative;">
+          <canvas id="farneback-chart" height="160"></canvas>
+          <div class="tooltip-box" id="fb-tooltip"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Durée par répétition</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="farneback-reps-chart" height="100"></canvas>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Visualisation flux HSV</div>
+          <div class="chart-container">
+            <canvas id="fb-hsv-canvas" height="140"></canvas>
+          </div>
+          <div style="margin-top:8px; font-size:11px; color:var(--text2); font-family:var(--font-mono);">
+            Teinte = direction · Luminosité = magnitude
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Distribution des magnitudes</div>
+          <div class="signal-canvas-wrap">
+            <canvas id="fb-hist-canvas" height="140"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: LUCAS-KANADE
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-lk">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Lucas-Kanade — Flux sparse</div>
+          <div class="panel-subtitle">Points Shi-Tomasi · Suivi sparse · Signal dx/dy</div>
+        </div>
+        <span class="status-badge idle" id="lk-status">En attente d'analyse</span>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="metric-card">
+          <div class="metric-label">Points trackés</div>
+          <div class="metric-value" id="lk-points">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Répétitions</div>
+          <div class="metric-value" id="lk-reps">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Cadence</div>
+          <div class="metric-value" id="lk-cadence">— <span class="unit">reps/min</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Signal/bruit</div>
+          <div class="metric-value" id="lk-snr">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Signal LK — magnitude</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="lk-chart" height="160"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Corrélation LK vs Farneback</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="lk-compare-chart" height="120"></canvas>
+        </div>
+        <div style="display:flex; gap:24px; margin-top:10px; flex-wrap:wrap;">
+          <div><span style="font-size:11px;color:var(--text2);">Corrélation Pearson : </span><span style="font-family:var(--font-mono);font-size:13px;color:var(--accent)" id="lk-corr">—</span></div>
+          <div><span style="font-size:11px;color:var(--text2);">RMSE relatif : </span><span style="font-family:var(--font-mono);font-size:13px;color:var(--accent3)" id="lk-rmse">—</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Visualisation points Shi-Tomasi</div>
+        <canvas id="lk-points-canvas" height="160" style="width:100%; background:var(--bg2); border-radius:var(--r);"></canvas>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: RAFT
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-raft">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">RAFT — Deep Optical Flow</div>
+          <div class="panel-subtitle">Recurrent All-Pairs Field Transforms · Stride adaptatif · raft-sintel.pth</div>
+        </div>
+        <span class="status-badge idle" id="raft-status">Nécessite Python backend</span>
+      </div>
+
+      <div style="background:rgba(255,209,102,0.06); border:1px solid rgba(255,209,102,0.2); border-radius:var(--r2); padding:16px; margin-bottom:20px; font-size:13px; color:var(--accent4);">
+        ⚠ RAFT et MiDaS s'exécutent via Python/PyTorch. Cette interface affiche les résultats une fois le calcul effectué côté backend. Collez les chemins de sortie ci-dessous.
+      </div>
+
+      <div class="card">
+        <div class="card-title">Import résultats RAFT</div>
+        <div class="config-grid">
+          <div class="config-field">
+            <div class="config-label">CSV signal RAFT</div>
+            <input type="text" id="raft-csv-path" placeholder="outputs/raft_signal.csv">
+          </div>
+          <div class="config-field">
+            <div class="config-label">CSV trajectoire 3D</div>
+            <input type="text" id="raft-traj-path" placeholder="outputs/traj_raft_midas.csv">
+          </div>
+        </div>
+        <label class="upload-zone" for="raft-csv-input" style="padding:20px; margin-top:12px;">
+          <input type="file" id="raft-csv-input" accept=".csv,.json" onchange="loadRAFTData(event)">
+          <div class="upload-text">
+            <strong>Importer résultats RAFT (CSV/JSON)</strong>
+            signal, trajectoire x/y/z, métriques
+          </div>
+        </label>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="metric-card">
+          <div class="metric-label">Flux calculés</div>
+          <div class="metric-value" id="raft-flows">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Stride utilisé</div>
+          <div class="metric-value" id="raft-stride" style="color:var(--accent2)">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Magnitude moy.</div>
+          <div class="metric-value" id="raft-avgmag">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Corr. vs Farneback</div>
+          <div class="metric-value" id="raft-corr">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Signal RAFT vs Farneback</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="raft-signal-chart" height="160"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: PHASES
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-phases">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Phases concentrique / excentrique</div>
+          <div class="panel-subtitle">Segmentation via le signe de dy · Détection des transitions</div>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="metric-card">
+          <div class="metric-label">Transitions</div>
+          <div class="metric-value" id="ph-transitions">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">↑ Montée moy.</div>
+          <div class="metric-value" id="ph-up">— <span class="unit">s</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">↓ Descente moy.</div>
+          <div class="metric-value" id="ph-down">— <span class="unit">s</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Ratio conc./exc.</div>
+          <div class="metric-value" id="ph-ratio">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Phases du mouvement — dy signé</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="phases-chart" height="180"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Répartition temporelle des phases</div>
+        <div class="phase-bar" id="phase-bar-viz" style="height:32px; margin:8px 0 16px; background:var(--bg3); border-radius:var(--r);">
+          <div class="phase-segment" style="flex:1; background:rgba(0,229,192,0.2); color:var(--accent2);">En attente</div>
+        </div>
+        <div style="display:flex; gap:16px; font-size:12px; color:var(--text1);">
+          <span><span style="color:var(--accent2);">■</span> Montée (concentrique)</span>
+          <span><span style="color:var(--accent4);">■</span> Descente (excentrique)</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">dx vs dy — composantes séparées</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="phases-dxdy-chart" height="100"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: HEATMAP
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-heatmap">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Heatmap de mouvement</div>
+          <div class="panel-subtitle">Accumulation pixel par pixel du flux optique · Détection de compensation</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Heatmap cumulée (normalisée)</div>
+        <div style="display:flex; gap:12px; margin-bottom:12px; flex-wrap:wrap;">
+          <button class="btn" onclick="computeHeatmap()">⟳ Calculer</button>
+          <select id="heatmap-colormap" onchange="renderHeatmap()">
+            <option value="jet">COLORMAP_JET</option>
+            <option value="plasma">Plasma</option>
+            <option value="inferno">Inferno</option>
+            <option value="hot">Hot</option>
+          </select>
+          <div style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text1);">
+            <label for="heatmap-alpha">Opacité overlay</label>
+            <input type="range" min="0.1" max="0.9" step="0.1" value="0.5" id="heatmap-alpha" oninput="renderHeatmap()" style="width:80px;">
+            <span id="heatmap-alpha-val" style="font-family:var(--font-mono);font-size:11px;">0.5</span>
+          </div>
+        </div>
+        <div class="compare-grid">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:10px;color:var(--text2);margin-bottom:6px;">FRAME ORIGINALE</div>
+            <canvas id="heatmap-orig" style="width:100%; border-radius:var(--r); background:#000;"></canvas>
+          </div>
+          <div>
+            <div style="font-family:var(--font-mono);font-size:10px;color:var(--text2);margin-bottom:6px;">OVERLAY HEATMAP</div>
+            <canvas id="heatmap-overlay" style="width:100%; border-radius:var(--r); background:#000;"></canvas>
+          </div>
+        </div>
+        <div class="signal-canvas-wrap" style="margin-top:14px;">
+          <canvas id="heatmap-profile" height="80"></canvas>
+        </div>
+        <div style="margin-top:8px; font-size:11px; color:var(--text2); font-family:var(--font-mono);">
+          Profil horizontal — intensité de mouvement par colonne de pixels
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Top zones actives</div>
+        <div id="heatmap-zones" style="font-family:var(--font-mono); font-size:12px; color:var(--text1);">En attente de calcul...</div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: MULTI-ROI & CORRÉLATION
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-multiroi">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Multi-ROI &amp; Corrélation croisée</div>
+          <div class="panel-subtitle">Analyse de synchronicité entre plusieurs zones · Détection de décalage temporel</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Définir les ROIs</div>
+        <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="addROIToMulti()">+ Ajouter ROI</button>
+          <button class="btn" onclick="clearMultiROIs()">✕ Tout effacer</button>
+          <button class="btn" onclick="computeMultiROI()">▶ Calculer signaux</button>
+        </div>
+        <div id="multi-roi-list" style="display:flex; flex-direction:column; gap:6px; margin-bottom:12px;">
+          <div style="font-size:12px; color:var(--text2); font-family:var(--font-mono);">Aucune ROI définie</div>
+        </div>
+        <canvas id="multi-roi-canvas" style="width:100%; border-radius:var(--r); max-height:200px; object-fit:contain; background:#000;"></canvas>
+      </div>
+
+      <div class="card" id="multiroi-signals-card" style="display:none;">
+        <div class="card-title">Signaux par ROI</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="multi-signals-chart" height="160"></canvas>
+        </div>
+      </div>
+
+      <div class="card" id="multiroi-corr-card" style="display:none;">
+        <div class="card-title">Matrice de corrélation</div>
+        <div id="corr-matrix-viz" style="display:inline-grid; gap:4px; margin-bottom:14px;"></div>
+        <div style="margin-top:12px; font-size:12px; color:var(--text1);">
+          <div style="margin-bottom:6px;">Corrélations par paire :</div>
+          <div id="corr-pairs" style="font-family:var(--font-mono); font-size:12px; line-height:2;"></div>
+        </div>
+      </div>
+
+      <div class="card" id="multiroi-lag-card" style="display:none;">
+        <div class="card-title">Corrélation croisée — lag temporel</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="xcorr-chart" height="100"></canvas>
+        </div>
+        <div style="margin-top:8px; font-size:12px; color:var(--text1);" id="lag-info">—</div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: BGS
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-bgs">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Soustraction de fond — MOG2</div>
+          <div class="panel-subtitle">Background Subtractor · Centroïde du foreground · Trajectoire automatique</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Paramètres MOG2</div>
+        <div class="config-grid">
+          <div class="config-field">
+            <div class="config-label">history — <span id="val-bgs-history">100</span></div>
+            <input type="range" min="20" max="500" step="10" value="100" id="bgs-history" oninput="document.getElementById('val-bgs-history').textContent=this.value">
+          </div>
+          <div class="config-field">
+            <div class="config-label">varThreshold — <span id="val-bgs-thresh">50</span></div>
+            <input type="range" min="10" max="200" step="5" value="50" id="bgs-thresh" oninput="document.getElementById('val-bgs-thresh').textContent=this.value">
+          </div>
+        </div>
+        <div style="margin-top:12px; display:flex; gap:8px;">
+          <button class="btn btn-primary" onclick="computeBGS()">▶ Calculer BGS</button>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="metric-card">
+          <div class="metric-label">Frames FG analysées</div>
+          <div class="metric-value" id="bgs-frames">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Pixels FG moy.</div>
+          <div class="metric-value" id="bgs-pixels">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Amplitude traj.</div>
+          <div class="metric-value" id="bgs-amplitude">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Vitesse moy.</div>
+          <div class="metric-value" id="bgs-speed">—</div>
+        </div>
+      </div>
+
+      <div class="compare-grid">
+        <div class="card">
+          <div class="card-title">Masque foreground</div>
+          <canvas id="bgs-mask-canvas" style="width:100%; border-radius:var(--r); background:#000;"></canvas>
+        </div>
+        <div class="card">
+          <div class="card-title">Trajectoire centroïde</div>
+          <canvas id="bgs-traj-canvas" style="width:100%; border-radius:var(--r); background:var(--bg2);"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Signal foreground — nb pixels actifs</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="bgs-signal-chart" height="100"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: TRAJECTOIRE 3D
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-traj3d">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Trajectoire 3D — ViT + MiDaS</div>
+          <div class="panel-subtitle">x/y RAFT accumulé · z profondeur monoculaire MiDaS · Visualisation interactive</div>
+        </div>
+      </div>
+
+      <div style="background:rgba(167,139,250,0.06); border:1px solid rgba(167,139,250,0.2); border-radius:var(--r2); padding:14px; margin-bottom:20px; font-size:12px; color:var(--accent5);">
+        ℹ ViT et MiDaS sont des modèles PyTorch (~330MB et ~400MB). Importez les résultats CSV ou utilisez la visualisation de démo.
+      </div>
+
+      <div class="card">
+        <div class="card-title">Import trajectoire 3D (CSV)</div>
+        <label class="upload-zone" for="traj3d-input" style="padding:16px;">
+          <input type="file" id="traj3d-input" accept=".csv,.json" onchange="loadTraj3DData(event)">
+          <div class="upload-text">
+            <strong>Importer x, y, z, temps (CSV)</strong>
+            format: t,x,y,z par ligne
+          </div>
+        </label>
+        <div style="margin-top:10px; text-align:center;">
+          <button class="btn" onclick="loadDemoTraj3D()">⬡ Charger trajectoire de démo</button>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="metric-card">
+          <div class="metric-label">Points traj.</div>
+          <div class="metric-value" id="traj-points">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Range X</div>
+          <div class="metric-value" style="font-size:14px;" id="traj-rangex">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Range Y</div>
+          <div class="metric-value" style="font-size:14px;" id="traj-rangey">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Range Z (prof.)</div>
+          <div class="metric-value" style="font-size:14px;" id="traj-rangez">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Vue 3D interactive — cliquez-glissez pour tourner</div>
+        <canvas id="traj3d-canvas" height="380"></canvas>
+        <div style="display:flex; gap:16px; margin-top:10px; font-size:11px; color:var(--text2); font-family:var(--font-mono); flex-wrap:wrap;">
+          <span>↔ Drag : rotation</span>
+          <span>⊞ Scroll : zoom</span>
+          <span id="traj3d-hover-info">Survol un point pour les détails</span>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Projection X-T</div>
+          <canvas id="traj-xt-chart" height="100"></canvas>
+        </div>
+        <div class="card">
+          <div class="card-title">Projection Z-T (profondeur)</div>
+          <canvas id="traj-zt-chart" height="100"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: DEEPSORT
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-deepsort">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">DeepSORT — Multi-object tracking</div>
+          <div class="panel-subtitle">YOLOv8n + ReID · Filtre de Kalman · Profondeur MiDaS par track</div>
+        </div>
+      </div>
+
+      <div style="background:rgba(255,107,107,0.06); border:1px solid rgba(255,107,107,0.2); border-radius:var(--r2); padding:14px; margin-bottom:20px; font-size:12px; color:var(--accent3);">
+        ⚠ DeepSORT nécessite YOLOv8 + deep_sort_realtime. Importez les résultats JSON ou utilisez les données de démo.
+      </div>
+
+      <div class="card">
+        <div class="card-title">Import résultats DeepSORT</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+          <label class="btn" for="deepsort-input">↑ Importer JSON</label>
+          <input type="file" id="deepsort-input" accept=".json,.csv" onchange="loadDeepSORTData(event)">
+          <button class="btn" onclick="loadDemoDeepSORT()">⬡ Données de démo</button>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="metric-card">
+          <div class="metric-label">Objets trackés</div>
+          <div class="metric-value" id="ds-tracks">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Max actifs</div>
+          <div class="metric-value" id="ds-maxactive">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Durée moy. track</div>
+          <div class="metric-value" id="ds-avgdur">— <span class="unit">s</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Profondeur moy.</div>
+          <div class="metric-value" id="ds-depth">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Timeline des tracks</div>
+        <canvas id="ds-timeline" height="120" style="width:100%; background:var(--bg2); border-radius:var(--r);"></canvas>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Profondeur par objet au fil du temps</div>
+        <div class="signal-canvas-wrap">
+          <canvas id="ds-depth-chart" height="120"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Résumé des tracks</div>
+        <div id="ds-summary" style="font-family:var(--font-mono); font-size:12px; color:var(--text1); line-height:1.9;">En attente de données...</div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: COMPARAISON
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-compare">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Comparaison des méthodes</div>
+          <div class="panel-subtitle">Superposition · Corrélations · Différences · Performance</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Signaux superposés — normalisés [0,1]</div>
+        <div class="method-tabs">
+          <div class="method-tab active" onclick="switchCompareMode(this,'overlay')">Overlay</div>
+          <div class="method-tab" onclick="switchCompareMode(this,'diff')">Différence</div>
+          <div class="method-tab" onclick="switchCompareMode(this,'scatter')">Scatter</div>
+        </div>
+        <div class="signal-canvas-wrap">
+          <canvas id="compare-main-chart" height="200"></canvas>
+        </div>
+        <div style="display:flex; gap:20px; margin-top:10px; flex-wrap:wrap;">
+          <span style="font-size:12px;"><span style="color:#3b9eff;">━</span> Farneback</span>
+          <span style="font-size:12px;"><span style="color:#ff6b6b;">━</span> Lucas-Kanade</span>
+          <span style="font-size:12px;"><span style="color:#00e5c0;">━</span> RAFT</span>
+          <span style="font-size:12px;"><span style="color:#ffd166;">━</span> BGS foreground</span>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Matrice de corrélation</div>
+          <div id="compare-corr-matrix" style="display:inline-grid; grid-template-columns:repeat(4,1fr); gap:3px; width:100%;"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Performance &amp; complexité</div>
+          <canvas id="compare-perf-chart" height="120"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Tableau récapitulatif</div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:12px; font-family:var(--font-mono);">
+            <thead>
+              <tr style="border-bottom:1px solid var(--border);">
+                <th style="text-align:left; padding:8px; color:var(--text2);">Méthode</th>
+                <th style="text-align:right; padding:8px; color:var(--text2);">Type</th>
+                <th style="text-align:right; padding:8px; color:var(--text2);">Répét.</th>
+                <th style="text-align:right; padding:8px; color:var(--text2);">Cadence</th>
+                <th style="text-align:right; padding:8px; color:var(--text2);">Corr. FB</th>
+                <th style="text-align:right; padding:8px; color:var(--text2);">Vitesse</th>
+              </tr>
+            </thead>
+            <tbody id="compare-table-body">
+              <tr><td colspan="6" style="text-align:center; color:var(--text2); padding:20px;">Lancez une analyse pour voir les comparaisons</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════
+         PANEL: DASHBOARD
+    ══════════════════════════════════════════════════ -->
+    <div class="panel" id="panel-dashboard">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Dashboard global</div>
+          <div class="panel-subtitle">Vue synthétique de toutes les métriques</div>
+        </div>
+        <button class="btn" onclick="exportDashboard()">↓ Exporter PNG</button>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:16px;">
+        <div class="metric-card">
+          <div class="metric-label">Frames analysées</div>
+          <div class="metric-value" id="dash-frames">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Répétitions (FB)</div>
+          <div class="metric-value" id="dash-reps" style="color:var(--accent2)">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Cadence</div>
+          <div class="metric-value" id="dash-cadence">— <span class="unit">rpm</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">AUTO_STRIDE</div>
+          <div class="metric-value" id="dash-stride" style="color:var(--accent4)">—</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Comparaison signaux</div>
+          <canvas id="dash-signals" height="140"></canvas>
+        </div>
+        <div class="card">
+          <div class="card-title">Phases du mouvement</div>
+          <canvas id="dash-phases" height="140"></canvas>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-title">Heatmap mouvement</div>
+          <canvas id="dash-heatmap" height="130"></canvas>
+        </div>
+        <div class="card">
+          <div class="card-title">Durée des répétitions</div>
+          <canvas id="dash-reps-chart" height="130"></canvas>
+        </div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<script>
+// ══════════════════════════════════════════════════════════
+// STATE
+// ══════════════════════════════════════════════════════════
+const state = {
+  videoFile: null,
+  videoEl: null,
+  frames: [],         // {imageData, gray} objects
+  fps: 30,
+  frameCount: 0,
+  duration: 0,
+  W: 640, H: 360,
+  roi: null,          // {x, y, w, h}
+  // Signals
+  signalFB: [],
+  signalLK: [],
+  signalDX: [],
+  signalDY: [],
+  signalBGS: [],
+  signalRAFT: [],
+  // Peaks
+  peaksFB: [],
+  peaksLK: [],
+  // Heatmap
+  heatmap: null,
+  // BGS
+  bgsTraj: [],
+  // Traj 3D
+  traj3d: null,
+  // DeepSORT
+  deepSortTracks: null,
+  // Multi-ROI
+  multiROIs: [],
+  multiSignals: [],
+  // Analysis state
+  analyzed: false,
+  autoStride: 1,
+  // 3D view
+  traj3dRotX: 0.4, traj3dRotY: 0.6,
+  traj3dZoom: 1,
+  traj3dDrag: false,
+  traj3dLastX: 0, traj3dLastY: 0,
+};
+
+// ══════════════════════════════════════════════════════════
+// NAVIGATION
+// ══════════════════════════════════════════════════════════
+function switchPanel(navEl) {
+  document.querySelectorAll('.nav-item').forEach(e => e.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(e => e.classList.remove('active'));
+  navEl.classList.add('active');
+  const panelId = 'panel-' + navEl.dataset.panel;
+  document.getElementById(panelId).classList.add('active');
+  // Refresh canvas renders when switching panels
+  if (state.analyzed) {
+    setTimeout(() => refreshAllCharts(), 50);
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+// LOG
+// ══════════════════════════════════════════════════════════
+function log(msg, type = '') {
+  const con = document.getElementById('log-console');
+  const span = document.createElement('span');
+  span.className = 'log-line' + (type ? ' log-' + type : '');
+  const time = new Date().toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  span.textContent = `[${time}] ${msg}`;
+  con.appendChild(span);
+  con.appendChild(document.createTextNode('\n'));
+  con.scrollTop = con.scrollHeight;
+}
+
+function setProgress(p) {
+  document.getElementById('progress-fill').style.width = p + '%';
+}
+
+// ══════════════════════════════════════════════════════════
+// FILE LOADING
+// ══════════════════════════════════════════════════════════
+document.getElementById('video-input').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  loadVideo(file);
+});
+
+['dragover','dragenter'].forEach(ev => {
+  document.getElementById('upload-zone').addEventListener(ev, e => {
+    e.preventDefault();
+    document.getElementById('upload-zone').classList.add('dragover');
+  });
+});
+['dragleave','drop'].forEach(ev => {
+  document.getElementById('upload-zone').addEventListener(ev, e => {
+    e.preventDefault();
+    document.getElementById('upload-zone').classList.remove('dragover');
+    if (ev === 'drop' && e.dataTransfer.files[0]) loadVideo(e.dataTransfer.files[0]);
+  });
+});
+
+function loadVideo(file) {
+  state.videoFile = file;
+  const url = URL.createObjectURL(file);
+  const vid = document.getElementById('preview-video');
+  vid.src = url;
+  document.getElementById('video-name').textContent = file.name;
+
+  vid.onloadedmetadata = () => {
+    state.fps = vid.duration > 0 ? 30 : 30;
+    state.duration = vid.duration;
+    document.getElementById('meta-fps').textContent = '30';
+    document.getElementById('meta-duration').textContent = vid.duration.toFixed(1) + 's';
+    document.getElementById('meta-res').textContent = vid.videoWidth + '×' + vid.videoHeight;
+    document.getElementById('header-status').textContent = `Vidéo chargée — ${file.name}`;
+    document.getElementById('home-status-badge').textContent = 'Prêt';
+    document.getElementById('home-status-badge').className = 'status-badge ready';
+    document.getElementById('video-preview-section').style.display = 'block';
+    log(`Vidéo chargée : ${file.name} | ${vid.duration.toFixed(1)}s`, 'ok');
+    drawFirstFrameToROI(vid);
+  };
+}
+
+// ══════════════════════════════════════════════════════════
+// ROI CANVAS
+// ══════════════════════════════════════════════════════════
+let roiDrag = false, roiStart = {x:0,y:0}, roiCurrent = null;
+
+function drawFirstFrameToROI(vid) {
+  const offscreen = document.createElement('canvas');
+  offscreen.width = vid.videoWidth || 640;
+  offscreen.height = vid.videoHeight || 360;
+  const octx = offscreen.getContext('2d');
+
+  const canvas = document.getElementById('roi-canvas');
+  const wrap = document.getElementById('roi-wrap');
+
+  // Draw first frame
+  const tmp = document.createElement('video');
+  tmp.src = vid.src;
+  tmp.muted = true;
+  tmp.currentTime = 0.1;
+  tmp.onseeked = () => {
+    octx.drawImage(tmp, 0, 0);
+    const W = Math.min(offscreen.width, 480);
+    const scale = W / offscreen.width;
+    canvas.width = W;
+    canvas.height = Math.round(offscreen.height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(offscreen, 0, 0, canvas.width, canvas.height);
+    canvas.dataset.scale = scale;
+    canvas.dataset.origW = offscreen.width;
+    canvas.dataset.origH = offscreen.height;
+    state.W = offscreen.width;
+    state.H = offscreen.height;
+    document.getElementById('meta-res').textContent = offscreen.width + '×' + offscreen.height;
+    setupROIEvents(canvas, octx, offscreen.width, offscreen.height, scale);
+  };
+}
+
+function setupROIEvents(canvas, octx, origW, origH, scale) {
+  function getPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    const cx = (e.clientX - rect.left) / (rect.width / canvas.width);
+    const cy = (e.clientY - rect.top) / (rect.height / canvas.height);
+    return { x: Math.max(0, Math.min(canvas.width, cx)), y: Math.max(0, Math.min(canvas.height, cy)) };
+  }
+
+  canvas.onmousedown = e => {
+    roiDrag = true;
+    roiStart = getPos(e);
+    roiCurrent = null;
+  };
+
+  canvas.onmousemove = e => {
+    if (!roiDrag) return;
+    const pos = getPos(e);
+    roiCurrent = {
+      x: Math.min(roiStart.x, pos.x),
+      y: Math.min(roiStart.y, pos.y),
+      w: Math.abs(pos.x - roiStart.x),
+      h: Math.abs(pos.y - roiStart.y)
+    };
+    redrawROI(canvas, roiCurrent, scale, origW, origH, octx);
+  };
+
+  canvas.onmouseup = e => {
+    if (!roiDrag) return;
+    roiDrag = false;
+    if (roiCurrent && roiCurrent.w > 5 && roiCurrent.h > 5) {
+      state.roi = {
+        x: Math.round(roiCurrent.x / scale),
+        y: Math.round(roiCurrent.y / scale),
+        w: Math.round(roiCurrent.w / scale),
+        h: Math.round(roiCurrent.h / scale)
+      };
+      document.getElementById('roi-badge').textContent = '✓ ROI définie';
+      document.getElementById('roi-badge').className = 'status-badge ready';
+      document.getElementById('roi-coords').textContent =
+        `x:${state.roi.x} y:${state.roi.y} w:${state.roi.w} h:${state.roi.h}`;
+      log(`ROI définie : ${JSON.stringify(state.roi)}`, 'ok');
+    }
+  };
+}
+
+function redrawROI(canvas, roi, scale, origW, origH, octx) {
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(document.getElementById('preview-video'), 0, 0, canvas.width, canvas.height);
+  if (!roi) return;
+  ctx.strokeStyle = '#3b9eff';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 2]);
+  ctx.strokeRect(roi.x, roi.y, roi.w, roi.h);
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(59,158,255,0.08)';
+  ctx.fillRect(roi.x, roi.y, roi.w, roi.h);
+}
+
+function clearROI() {
+  state.roi = null;
+  roiCurrent = null;
+  document.getElementById('roi-badge').textContent = 'Aucune ROI';
+  document.getElementById('roi-badge').className = 'status-badge idle';
+  document.getElementById('roi-coords').textContent = '';
+  const canvas = document.getElementById('roi-canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(document.getElementById('preview-video'), 0, 0, canvas.width, canvas.height);
+}
+
+// ══════════════════════════════════════════════════════════
+// FRAME EXTRACTION (browser-side via canvas)
+// ══════════════════════════════════════════════════════════
+async function extractFrames() {
+  if (!state.videoFile) { log('Aucune vidéo chargée', 'err'); return; }
+  log('Extraction des frames...', 'info');
+  const vid = document.createElement('video');
+  vid.src = URL.createObjectURL(state.videoFile);
+  vid.muted = true;
+  await new Promise(r => { vid.onloadedmetadata = r; });
+
+  const maxFrames = parseInt(document.getElementById('param-maxframes').value) || 300;
+  const step = Math.max(1/30, vid.duration / maxFrames);
+  const canvas = document.createElement('canvas');
+  canvas.width = 640; canvas.height = 360;
+  const ctx = canvas.getContext('2d');
+  state.frames = [];
+  state.fps = Math.round(1 / step);
+
+  for (let t = 0; t < vid.duration && state.frames.length < maxFrames; t += step) {
+    vid.currentTime = t;
+    await new Promise(r => { vid.onseeked = r; });
+    ctx.drawImage(vid, 0, 0, 640, 360);
+    const imgData = ctx.getImageData(0, 0, 640, 360);
+    const gray = toGrayscale(imgData);
+    state.frames.push({ imgData, gray, t });
+    if (state.frames.length % 30 === 0) {
+      setProgress(state.frames.length / maxFrames * 30);
+      log(`  ${state.frames.length}/${maxFrames} frames extraites...`);
+      await sleep(0);
+    }
+  }
+
+  state.frameCount = state.frames.length;
+  state.fps = Math.max(1, Math.round(state.frames.length / vid.duration));
+  document.getElementById('meta-frames').textContent = state.frames.length;
+  document.getElementById('meta-fps').textContent = state.fps;
+  log(`✓ ${state.frames.length} frames extraites`, 'ok');
+  computeAdaptiveStride();
+}
+
+function toGrayscale(imgData) {
+  const gray = new Float32Array(imgData.width * imgData.height);
+  for (let i = 0; i < gray.length; i++) {
+    const j = i * 4;
+    gray[i] = (imgData.data[j] * 0.299 + imgData.data[j+1] * 0.587 + imgData.data[j+2] * 0.114);
+  }
+  return gray;
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// ══════════════════════════════════════════════════════════
+// ADAPTIVE STRIDE
+// ══════════════════════════════════════════════════════════
+function computeAdaptiveStride() {
+  if (state.frames.length < 2) return;
+  const N = state.frames.length;
+  const W = 640, H = 360;
+
+  // L1 diff between consecutive gray frames (fast downsample 4x)
+  const diffs = [];
+  for (let i = 0; i < N - 1; i++) {
+    const g1 = state.frames[i].gray;
+    const g2 = state.frames[i+1].gray;
+    let sum = 0, count = 0;
+    for (let px = 0; px < g1.length; px += 16) { sum += Math.abs(g2[px] - g1[px]); count++; }
+    diffs.push(sum / count);
+  }
+
+  const sorted = [...diffs].sort((a,b) => a-b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const targetDiff = parseFloat(document.getElementById('param-targetdiff').value) || 3.0;
+  const autoStride = Math.max(1, Math.min(8, Math.round(targetDiff / Math.max(1e-6, median))));
+  state.autoStride = autoStride;
+
+  // Strided diffs
+  const stridedDiffs = [];
+  for (let i = 0; i < N - autoStride; i += autoStride) {
+    const g1 = state.frames[i].gray;
+    const g2 = state.frames[i + autoStride].gray;
+    let sum = 0, count = 0;
+    for (let px = 0; px < g1.length; px += 16) { sum += Math.abs(g2[px] - g1[px]); count++; }
+    stridedDiffs.push(sum / count);
+  }
+  const stridedMedian = [...stridedDiffs].sort((a,b)=>a-b)[Math.floor(stridedDiffs.length/2)];
+
+  document.getElementById('stride-diff').textContent = median.toFixed(3);
+  document.getElementById('stride-val').textContent = autoStride;
+  document.getElementById('stride-pairs').textContent = Math.floor(N / autoStride);
+  document.getElementById('stride-strided').textContent = stridedMedian.toFixed(3);
+  document.getElementById('stride-card').style.display = 'block';
+
+  drawStrideChart(diffs, stridedDiffs, median, targetDiff, autoStride);
+  log(`Stride adaptatif : ${autoStride} (diff médiane: ${median.toFixed(2)})`, 'ok');
+}
+
+function drawStrideChart(diffs, stridedDiffs, median, target, stride) {
+  const canvas = document.getElementById('stride-chart');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.clientWidth || canvas.parentElement.clientWidth || 400;
+  canvas.width = W; canvas.height = 80;
+  const pad = 8;
+  const w = W - 2*pad, h = 80 - 2*pad;
+  ctx.clearRect(0, 0, W, 80);
+  const maxV = Math.max(...diffs, target * 1.5);
+  // Draw diffs
+  ctx.beginPath();
+  ctx.strokeStyle = '#3b9eff66';
+  ctx.lineWidth = 1;
+  diffs.forEach((v, i) => {
+    const x = pad + i / (diffs.length-1) * w;
+    const y = pad + h - (v / maxV) * h;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  // median line
+  const my = pad + h - (median / maxV) * h;
+  ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 1;
+  ctx.setLineDash([3,2]);
+  ctx.beginPath(); ctx.moveTo(pad, my); ctx.lineTo(pad+w, my); ctx.stroke();
+  // target line
+  const ty = pad + h - (target / maxV) * h;
+  ctx.strokeStyle = '#ff6b6b';
+  ctx.beginPath(); ctx.moveTo(pad, ty); ctx.lineTo(pad+w, ty); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#ffd166'; ctx.font = '9px JetBrains Mono'; ctx.fillText(`med ${median.toFixed(2)}`, pad+3, my-2);
+  ctx.fillStyle = '#ff6b6b'; ctx.fillText(`target ${target}`, pad+3, ty-2);
+}
+
+// ══════════════════════════════════════════════════════════
+// FARNEBACK (browser-side simplified)
+// ══════════════════════════════════════════════════════════
+function computeFarneback() {
+  if (state.frames.length < 2) { log('Extraire les frames d\'abord', 'warn'); return; }
+  log('Calcul Farneback...', 'info');
+  const N = state.frames.length;
+  const stride = state.autoStride;
+  const signal = [], dx_sig = [], dy_sig = [];
+  const roi = state.roi || { x: 100, y: 80, w: 200, h: 150 };
+  const W = 640, H = 360;
+
+  // Simplified dense optical flow approximation using gradient correlation
+  for (let i = 0; i < N - stride; i += stride) {
+    const g1 = state.frames[i].gray;
+    const g2 = state.frames[i + stride].gray;
+    let sumMag = 0, sumDx = 0, sumDy = 0, count = 0;
+    const x0 = roi.x, y0 = roi.y, x1 = Math.min(W-1, roi.x+roi.w), y1 = Math.min(H-1, roi.y+roi.h);
+    for (let y = y0; y < y1; y += 3) {
+      for (let x = x0; x < x1; x += 3) {
+        const idx = y * W + x;
+        if (x > 0 && x < W-1 && y > 0 && y < H-1) {
+          const dx = (g2[idx+1] - g2[idx-1]) * 0.5;
+          const dy = (g2[idx+W] - g2[idx-W]) * 0.5;
+          const dt = g2[idx] - g1[idx];
+          const den = dx*dx + dy*dy + 0.01;
+          const u = -dt * dx / den;
+          const v = -dt * dy / den;
+          sumMag += Math.sqrt(u*u + v*v);
+          sumDx += u; sumDy += v; count++;
+        }
+      }
+    }
+    signal.push(count > 0 ? sumMag / count : 0);
+    dx_sig.push(count > 0 ? sumDx / count : 0);
+    dy_sig.push(count > 0 ? sumDy / count : 0);
+  }
+
+  state.signalFB = signal;
+  state.signalDX = dx_sig;
+  state.signalDY = dy_sig;
+  log(`Farneback : ${signal.length} valeurs calculées`, 'ok');
+}
+
+function smoothSignal(sig, win) {
+  win = Math.min(win, Math.floor(sig.length / 2) * 2 - 1);
+  if (win < 3) return sig.slice();
+  const half = Math.floor(win / 2);
+  return sig.map((_, i) => {
+    const slice = sig.slice(Math.max(0, i-half), Math.min(sig.length, i+half+1));
+    return slice.reduce((a,b) => a+b, 0) / slice.length;
+  });
+}
+
+function findPeaks(sig, minDist, threshFactor) {
+  const smooth = smoothSignal(sig, 11);
+  const mean = smooth.reduce((a,b)=>a+b,0)/smooth.length;
+  const std = Math.sqrt(smooth.reduce((a,b)=>a+(b-mean)**2,0)/smooth.length);
+  const threshold = mean + (threshFactor || 0.5) * std;
+  const peaks = [];
+  for (let i = 1; i < smooth.length - 1; i++) {
+    if (smooth[i] > smooth[i-1] && smooth[i] > smooth[i+1] && smooth[i] > threshold) {
+      if (peaks.length === 0 || i - peaks[peaks.length-1] >= (minDist || 10)) peaks.push(i);
+    }
+  }
+  return peaks;
+}
+
+// ══════════════════════════════════════════════════════════
+// LUCAS-KANADE (simplified browser-side)
+// ══════════════════════════════════════════════════════════
+function computeLK() {
+  if (state.frames.length < 2) return;
+  log('Calcul Lucas-Kanade...', 'info');
+  const N = state.frames.length;
+  const roi = state.roi || { x: 100, y: 80, w: 200, h: 150 };
+  const signal = [];
+
+  for (let i = 0; i < N - 1; i++) {
+    const g1 = state.frames[i].gray;
+    const g2 = state.frames[i+1].gray;
+    let sumMag = 0, count = 0;
+    // Sparse: use grid of points in ROI
+    for (let y = roi.y + 8; y < roi.y + roi.h - 8; y += 10) {
+      for (let x = roi.x + 8; x < roi.x + roi.w - 8; x += 10) {
+        let Ixx = 0, Iyy = 0, Ixy = 0, Ixt = 0, Iyt = 0;
+        for (let dy = -3; dy <= 3; dy++) {
+          for (let dx2 = -3; dx2 <= 3; dx2++) {
+            const idx = (y+dy)*640 + (x+dx2);
+            const ix = (g1[idx+1] - g1[idx-1]) * 0.5;
+            const iy = (g1[idx+640] - g1[idx-640]) * 0.5;
+            const it = g2[idx] - g1[idx];
+            Ixx += ix*ix; Iyy += iy*iy; Ixy += ix*iy;
+            Ixt += ix*it; Iyt += iy*it;
+          }
+        }
+        const det = Ixx*Iyy - Ixy*Ixy;
+        if (Math.abs(det) > 1e-4) {
+          const u = -(Iyy*Ixt - Ixy*Iyt) / det;
+          const v = -(Ixx*Iyt - Ixy*Ixt) / det;
+          sumMag += Math.sqrt(u*u + v*v);
+          count++;
+        }
+      }
+    }
+    signal.push(count > 0 ? sumMag / count : 0);
+  }
+  state.signalLK = signal;
+  log(`Lucas-Kanade : ${signal.length} valeurs`, 'ok');
+}
+
+// ══════════════════════════════════════════════════════════
+// BGS (simplified)
+// ══════════════════════════════════════════════════════════
+function computeBGS() {
+  if (state.frames.length < 5) { log('Frames insuffisantes', 'warn'); return; }
+  log('Calcul BGS (MOG2 simplifié)...', 'info');
+  const N = state.frames.length;
+  const W = 640, H = 360;
+  const bgModel = new Float32Array(W * H);
+  const signal = [];
+  const traj = [];
+
+  // Init background with first 10 frames average
+  for (let i = 0; i < Math.min(10, N); i++) {
+    const g = state.frames[i].gray;
+    for (let p = 0; p < g.length; p++) bgModel[p] += g[p] / Math.min(10, N);
+  }
+
+  const varThresh = parseInt(document.getElementById('bgs-thresh').value) || 50;
+
+  for (let i = 0; i < N; i++) {
+    const g = state.frames[i].gray;
+    let fgCount = 0, sumX = 0, sumY = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const p = y * W + x;
+        const diff = Math.abs(g[p] - bgModel[p]);
+        if (diff > varThresh) {
+          fgCount++;
+          sumX += x; sumY += y;
+        }
+        bgModel[p] = bgModel[p] * 0.98 + g[p] * 0.02;
+      }
+    }
+    signal.push(fgCount);
+    if (fgCount > 100) {
+      traj.push({ x: sumX / fgCount, y: sumY / fgCount, t: i });
+    }
+  }
+
+  state.signalBGS = signal;
+  state.bgsTraj = traj;
+
+  // Metrics
+  const avgPx = signal.reduce((a,b)=>a+b,0)/signal.length;
+  const trajAmp = traj.length > 1 ?
+    Math.sqrt(Math.pow(Math.max(...traj.map(p=>p.x))-Math.min(...traj.map(p=>p.x)),2)+
+              Math.pow(Math.max(...traj.map(p=>p.y))-Math.min(...traj.map(p=>p.y)),2)) : 0;
+
+  document.getElementById('bgs-frames').textContent = N;
+  document.getElementById('bgs-pixels').textContent = Math.round(avgPx);
+  document.getElementById('bgs-amplitude').textContent = Math.round(trajAmp) + 'px';
+  document.getElementById('bgs-speed').textContent = traj.length > 1 ?
+    (trajAmp / state.duration).toFixed(1) + 'px/s' : '—';
+
+  log(`BGS : ${traj.length} points de trajectoire`, 'ok');
+  drawBGSCharts();
+}
+
+// ══════════════════════════════════════════════════════════
+// HEATMAP
+// ══════════════════════════════════════════════════════════
+function computeHeatmap() {
+  if (state.frames.length < 2) { log('Extraire les frames d\'abord', 'warn'); return; }
+  log('Calcul heatmap...', 'info');
+  const N = state.frames.length;
+  const W = 640, H = 360;
+  const heatmap = new Float32Array(W * H);
+  const step = 4;
+
+  for (let i = 0; i < N - 1; i++) {
+    const g1 = state.frames[i].gray;
+    const g2 = state.frames[i+1].gray;
+    for (let p = 0; p < g1.length; p++) {
+      heatmap[p] += Math.abs(g2[p] - g1[p]);
+    }
+  }
+
+  // Normalize
+  let maxH = 0;
+  for (let p = 0; p < heatmap.length; p++) if (heatmap[p] > maxH) maxH = heatmap[p];
+  for (let p = 0; p < heatmap.length; p++) heatmap[p] /= maxH;
+  state.heatmap = heatmap;
+  log('Heatmap calculée', 'ok');
+  renderHeatmap();
+}
+
+function renderHeatmap() {
+  if (!state.heatmap) return;
+  const W = 640, H = 360;
+  const colormap = document.getElementById('heatmap-colormap').value;
+  const alpha = parseFloat(document.getElementById('heatmap-alpha').value);
+  document.getElementById('heatmap-alpha-val').textContent = alpha.toFixed(1);
+
+  // Draw original
+  const origC = document.getElementById('heatmap-orig');
+  origC.width = W; origC.height = H;
+  const octx = origC.getContext('2d');
+  if (state.frames.length > 0) octx.putImageData(state.frames[0].imgData, 0, 0);
+
+  // Draw overlay
+  const ovrC = document.getElementById('heatmap-overlay');
+  ovrC.width = W; ovrC.height = H;
+  const ovctx = ovrC.getContext('2d');
+  if (state.frames.length > 0) {
+    ovctx.putImageData(state.frames[0].imgData, 0, 0);
+  }
+  const heatImg = ovctx.createImageData(W, H);
+  for (let p = 0; p < state.heatmap.length; p++) {
+    const v = state.heatmap[p];
+    const [r, g, b] = applyColormap(v, colormap);
+    heatImg.data[p*4] = r;
+    heatImg.data[p*4+1] = g;
+    heatImg.data[p*4+2] = b;
+    heatImg.data[p*4+3] = Math.round(v * 255 * alpha);
+  }
+  ovctx.putImageData(heatImg, 0, 0);
+
+  // Profile (horizontal)
+  const profile = new Float32Array(W);
+  for (let x = 0; x < W; x++) {
+    let sum = 0;
+    for (let y = 0; y < H; y++) sum += state.heatmap[y*W+x];
+    profile[x] = sum / H;
+  }
+  drawLineChart(document.getElementById('heatmap-profile'), [profile], ['#3b9eff'], 80, 'Profil horizontal');
+
+  // Top zones
+  const cells = 8;
+  const cw = Math.floor(W/cells), ch = Math.floor(H/cells);
+  const zones = [];
+  for (let cy2 = 0; cy2 < cells; cy2++) {
+    for (let cx2 = 0; cx2 < cells; cx2++) {
+      let sum = 0, count = 0;
+      for (let y = cy2*ch; y < (cy2+1)*ch; y++) {
+        for (let x = cx2*cw; x < (cx2+1)*cw; x++) {
+          sum += state.heatmap[y*W+x]; count++;
+        }
+      }
+      zones.push({ x: cx2*cw, y: cy2*ch, v: sum/count });
+    }
+  }
+  zones.sort((a,b)=>b.v-a.v);
+  const top5 = zones.slice(0,5);
+  document.getElementById('heatmap-zones').innerHTML = top5.map((z,i) =>
+    `<div style="display:flex;align-items:center;gap:10px;margin:3px 0;">
+       <span style="color:var(--accent4);min-width:20px;">#${i+1}</span>
+       <span>x:${z.x}–${z.x+cw} · y:${z.y}–${z.y+ch}</span>
+       <span style="color:var(--accent2); margin-left:auto;">${(z.v*100).toFixed(1)}%</span>
+     </div>`
+  ).join('');
+}
+
+function applyColormap(v, map) {
+  if (map === 'plasma') {
+    const r = Math.round(13 + v * 235);
+    const g = Math.round(8 + v * 25 + v*v * 200);
+    const b = Math.round(135 + v * 80 - v*v * 200);
+    return [Math.max(0,Math.min(255,r)), Math.max(0,Math.min(255,g)), Math.max(0,Math.min(255,b))];
+  }
+  if (map === 'hot') {
+    return [Math.round(Math.min(1, v*3)*255), Math.round(Math.max(0,Math.min(1,(v-0.33)*3))*255), Math.round(Math.max(0,v-0.66)*3*255)];
+  }
+  if (map === 'inferno') {
+    const r = Math.round(40 + v * 200);
+    const g = Math.round(11 + v * 100 - v*v*50);
+    const b = Math.round(120 - v * 130);
+    return [Math.max(0,Math.min(255,r)), Math.max(0,Math.min(255,g)), Math.max(0,Math.min(255,b))];
+  }
+  // jet
+  const r4 = v * 4;
+  const r = Math.max(0, Math.min(255, Math.round((Math.min(r4-1.5, 4.5-r4))*255)));
+  const g = Math.max(0, Math.min(255, Math.round((Math.min(r4-0.5, 3.5-r4))*255)));
+  const b = Math.max(0, Math.min(255, Math.round((Math.min(r4+0.5, 2.5-r4))*255)));
+  return [r, g, b];
+}
+
+// ══════════════════════════════════════════════════════════
+// MULTI-ROI
+// ══════════════════════════════════════════════════════════
+const MULTI_COLORS = ['#3b9eff','#ff6b6b','#00e5c0','#ffd166','#a78bfa'];
+
+function addROIToMulti() {
+  const idx = state.multiROIs.length;
+  if (idx >= 5) { log('Max 5 ROIs', 'warn'); return; }
+  // Generate auto ROI (distribute evenly)
+  const roi = { x: 50 + idx*100, y: 80, w: 90, h: 90, color: MULTI_COLORS[idx] };
+  state.multiROIs.push(roi);
+  renderMultiROIList();
+  drawMultiROIPreview();
+  log(`ROI ${idx+1} ajoutée`, 'ok');
+}
+
+function clearMultiROIs() {
+  state.multiROIs = [];
+  state.multiSignals = [];
+  renderMultiROIList();
+  document.getElementById('multiroi-signals-card').style.display = 'none';
+  document.getElementById('multiroi-corr-card').style.display = 'none';
+  document.getElementById('multiroi-lag-card').style.display = 'none';
+}
+
+function renderMultiROIList() {
+  const list = document.getElementById('multi-roi-list');
+  if (state.multiROIs.length === 0) {
+    list.innerHTML = '<div style="font-size:12px; color:var(--text2); font-family:var(--font-mono);">Aucune ROI définie</div>';
+    return;
+  }
+  list.innerHTML = state.multiROIs.map((r, i) =>
+    `<div style="display:flex;align-items:center;gap:10px;font-family:var(--font-mono);font-size:12px;">
+       <span style="color:${r.color};">■</span>
+       ROI ${i+1}: x=${r.x} y=${r.y} w=${r.w} h=${r.h}
+       <button class="btn" style="margin-left:auto;font-size:10px;padding:2px 8px;" onclick="removeMultiROI(${i})">✕</button>
+     </div>`
+  ).join('');
+}
+
+function removeMultiROI(i) {
+  state.multiROIs.splice(i, 1);
+  renderMultiROIList();
+  drawMultiROIPreview();
+}
+
+function drawMultiROIPreview() {
+  const canvas = document.getElementById('multi-roi-canvas');
+  canvas.width = 640; canvas.height = 360;
+  const ctx = canvas.getContext('2d');
+  if (state.frames.length > 0) ctx.putImageData(state.frames[0].imgData, 0, 0);
+  state.multiROIs.forEach((r, i) => {
+    ctx.strokeStyle = r.color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = r.color;
+    ctx.font = '11px JetBrains Mono';
+    ctx.fillText(`ROI ${i+1}`, r.x + 4, r.y + 14);
+  });
+}
+
+function computeMultiROI() {
+  if (state.frames.length < 2 || state.multiROIs.length < 1) {
+    log('Extraire les frames et définir des ROIs', 'warn'); return;
+  }
+  log('Calcul multi-ROI...', 'info');
+  const N = state.frames.length;
+  state.multiSignals = state.multiROIs.map(roi => {
+    const sig = [];
+    for (let i = 0; i < N - 1; i++) {
+      const g1 = state.frames[i].gray;
+      const g2 = state.frames[i+1].gray;
+      let sum = 0, count = 0;
+      for (let y = roi.y; y < Math.min(360, roi.y+roi.h); y += 2) {
+        for (let x = roi.x; x < Math.min(640, roi.x+roi.w); x += 2) {
+          sum += Math.abs(g2[y*640+x] - g1[y*640+x]); count++;
+        }
+      }
+      sig.push(count > 0 ? sum / count : 0);
+    }
+    return sig;
+  });
+
+  document.getElementById('multiroi-signals-card').style.display = 'block';
+  document.getElementById('multiroi-corr-card').style.display = 'block';
+  document.getElementById('multiroi-lag-card').style.display = 'block';
+
+  drawMultiSignals();
+  computeAndDrawCorrMatrix();
+  drawXCorr();
+  log(`Multi-ROI calculé — ${state.multiROIs.length} signaux`, 'ok');
+}
+
+function correlation(a, b) {
+  const n = Math.min(a.length, b.length);
+  const ma = a.slice(0,n).reduce((s,v)=>s+v,0)/n;
+  const mb = b.slice(0,n).reduce((s,v)=>s+v,0)/n;
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < n; i++) {
+    const ai = a[i]-ma, bi = b[i]-mb;
+    num += ai*bi; da += ai*ai; db += bi*bi;
+  }
+  return da > 0 && db > 0 ? num / Math.sqrt(da*db) : 0;
+}
+
+function drawMultiSignals() {
+  const canvas = document.getElementById('multi-signals-chart');
+  const colors = state.multiROIs.map(r => r.color);
+  drawLineChart(canvas, state.multiSignals, colors, 160, 'Signaux multi-ROI');
+}
+
+function computeAndDrawCorrMatrix() {
+  const n = state.multiSignals.length;
+  const matrix = document.getElementById('corr-matrix-viz');
+  matrix.style.gridTemplateColumns = `repeat(${n}, 60px)`;
+  matrix.innerHTML = '';
+  let pairText = '';
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const corr = correlation(state.multiSignals[i], state.multiSignals[j]);
+      const v = corr * 0.5 + 0.5; // map [-1,1] to [0,1]
+      const cell = document.createElement('div');
+      cell.className = 'corr-cell';
+      cell.style.background = `rgba(${Math.round(v*59)},${Math.round(v*158)},${Math.round(v*255)},${0.15+v*0.4})`;
+      cell.style.color = corr > 0 ? '#3b9eff' : '#ff6b6b';
+      cell.style.border = '1px solid rgba(99,180,255,0.15)';
+      cell.textContent = corr.toFixed(2);
+      matrix.appendChild(cell);
+      if (i < j) pairText += `<span>ROI ${i+1} ↔ ROI ${j+1} : <b style="color:${corr>0.5?'#3b9eff':corr>0?'#ffd166':'#ff6b6b'}">${corr.toFixed(3)}</b></span><br>`;
+    }
+  }
+  document.getElementById('corr-pairs').innerHTML = pairText;
+}
+
+function drawXCorr() {
+  if (state.multiSignals.length < 2) return;
+  const a = state.multiSignals[0], b = state.multiSignals[1];
+  const maxLag = Math.min(50, Math.floor(a.length / 4));
+  const xcorr = [];
+  for (let lag = -maxLag; lag <= maxLag; lag++) {
+    let sum = 0, count = 0;
+    for (let i = 0; i < a.length; i++) {
+      const j = i + lag;
+      if (j >= 0 && j < b.length) { sum += (a[i]-1)*(b[j]-1); count++; }
+    }
+    xcorr.push(count > 0 ? sum / count : 0);
+  }
+  const maxIdx = xcorr.reduce((mi, v, i, arr) => Math.abs(v) > Math.abs(arr[mi]) ? i : mi, 0);
+  const bestLag = maxIdx - maxLag;
+  document.getElementById('lag-info').textContent =
+    `Lag au pic de corrélation : ${bestLag > 0 ? '+' : ''}${bestLag} frames (${(bestLag/state.fps).toFixed(2)}s)`;
+  drawLineChart(document.getElementById('xcorr-chart'), [xcorr], ['#a78bfa'], 100, 'Corrélation croisée ROI 1 vs ROI 2');
+}
+
+// ══════════════════════════════════════════════════════════
+// PHASES
+// ══════════════════════════════════════════════════════════
+function computePhases() {
+  if (state.signalDY.length === 0) return;
+  const dy = smoothSignal(state.signalDY, 11);
+  const transitions = [];
+  for (let i = 1; i < dy.length; i++) {
+    if ((dy[i] >= 0) !== (dy[i-1] >= 0)) transitions.push(i);
+  }
+  const phaseDurations = [];
+  for (let i = 0; i < transitions.length - 1; i++) {
+    phaseDurations.push({ t: transitions[i], dur: (transitions[i+1]-transitions[i])/state.fps, up: dy[transitions[i]] < 0 });
+  }
+  const upDurs = phaseDurations.filter(p=>p.up).map(p=>p.dur);
+  const downDurs = phaseDurations.filter(p=>!p.up).map(p=>p.dur);
+  const avgUp = upDurs.length ? upDurs.reduce((a,b)=>a+b,0)/upDurs.length : 0;
+  const avgDown = downDurs.length ? downDurs.reduce((a,b)=>a+b,0)/downDurs.length : 0;
+
+  document.getElementById('ph-transitions').textContent = transitions.length;
+  document.getElementById('ph-up').textContent = avgUp.toFixed(2);
+  document.getElementById('ph-down').textContent = avgDown.toFixed(2);
+  document.getElementById('ph-ratio').textContent = avgDown > 0 ? (avgUp/avgDown).toFixed(2) : '—';
+
+  // Phase bar
+  const bar = document.getElementById('phase-bar-viz');
+  const totalUp = upDurs.reduce((a,b)=>a+b,0);
+  const totalDown = downDurs.reduce((a,b)=>a+b,0);
+  const total = totalUp + totalDown || 1;
+  bar.innerHTML = `
+    <div class="phase-segment" style="flex:${totalUp/total};background:rgba(0,229,192,0.25);color:var(--accent2);">
+      ↑ ${(totalUp/total*100).toFixed(0)}%
+    </div>
+    <div class="phase-segment" style="flex:${totalDown/total};background:rgba(255,209,102,0.2);color:var(--accent4);">
+      ↓ ${(totalDown/total*100).toFixed(0)}%
+    </div>`;
+}
+
+// ══════════════════════════════════════════════════════════
+// CHARTS
+// ══════════════════════════════════════════════════════════
+function drawLineChart(canvas, signals, colors, height, title) {
+  if (!canvas) return;
+  const W = canvas.clientWidth || canvas.parentElement?.clientWidth || 600;
+  canvas.width = W; canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const pad = { l: 36, r: 12, t: 20, b: 24 };
+  const w = W - pad.l - pad.r;
+  const h = height - pad.t - pad.b;
+
+  ctx.clearRect(0, 0, W, height);
+
+  if (!signals || signals.every(s => !s || s.length === 0)) {
+    ctx.fillStyle = '#4a5568';
+    ctx.font = '11px JetBrains Mono';
+    ctx.textAlign = 'center';
+    ctx.fillText('Données non disponibles — lancez l\'analyse', W/2, height/2);
+    return;
+  }
+
+  // Grid
+  const allVals = signals.flat().filter(v => isFinite(v));
+  const maxV = Math.max(...allVals) * 1.05 || 1;
+  const minV = Math.min(...allVals) * 0.95;
+
+  ctx.strokeStyle = 'rgba(99,180,255,0.06)';
+  ctx.lineWidth = 0.5;
+  for (let g = 0; g <= 4; g++) {
+    const y = pad.t + h - (g / 4) * h;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l+w, y); ctx.stroke();
+    ctx.fillStyle = '#4a5568';
+    ctx.font = '9px JetBrains Mono';
+    ctx.textAlign = 'right';
+    ctx.fillText(((minV + (maxV-minV)*g/4)).toFixed(1), pad.l - 4, y + 3);
+  }
+
+  // Signals
+  signals.forEach((sig, si) => {
+    if (!sig || sig.length === 0) return;
+    ctx.beginPath();
+    ctx.strokeStyle = colors[si] || '#3b9eff';
+    ctx.lineWidth = 1.5;
+    sig.forEach((v, i) => {
+      const x = pad.l + (i / (sig.length-1)) * w;
+      const y = pad.t + h - ((v - minV) / (maxV - minV || 1)) * h;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+}
+
+function drawBarChart(canvas, values, color, height, labels) {
+  if (!canvas || !values || values.length === 0) return;
+  const W = canvas.clientWidth || canvas.parentElement?.clientWidth || 400;
+  canvas.width = W; canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const pad = { l: 30, r: 10, t: 10, b: 20 };
+  const w = W - pad.l - pad.r;
+  const h = height - pad.t - pad.b;
+  ctx.clearRect(0, 0, W, height);
+
+  const maxV = Math.max(...values) * 1.1 || 1;
+  const barW = Math.max(2, w / values.length * 0.8);
+  const gap = w / values.length;
+
+  // Average line
+  const avg = values.reduce((a,b)=>a+b,0)/values.length;
+  const avgY = pad.t + h - (avg/maxV)*h;
+  ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 1; ctx.setLineDash([3,2]);
+  ctx.beginPath(); ctx.moveTo(pad.l, avgY); ctx.lineTo(pad.l+w, avgY); ctx.stroke();
+  ctx.setLineDash([]);
+
+  values.forEach((v, i) => {
+    const x = pad.l + i * gap + gap * 0.1;
+    const bh = (v / maxV) * h;
+    const y = pad.t + h - bh;
+    ctx.fillStyle = v > avg * 1.1 ? '#ff6b6b' : color || '#3b9eff';
+    ctx.globalAlpha = 0.75;
+    ctx.fillRect(x, y, barW, bh);
+    ctx.globalAlpha = 1;
+    if (labels && labels[i]) {
+      ctx.fillStyle = '#4a5568'; ctx.font = '9px JetBrains Mono'; ctx.textAlign = 'center';
+      ctx.fillText(labels[i], x + barW/2, height - 5);
+    }
+  });
+}
+
+// ══════════════════════════════════════════════════════════
+// BGS CHARTS
+// ══════════════════════════════════════════════════════════
+function drawBGSCharts() {
+  // Mask preview: show last computed frame diff
+  if (state.frames.length > 0) {
+    const canvas = document.getElementById('bgs-mask-canvas');
+    canvas.width = 640; canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    ctx.putImageData(state.frames[Math.floor(state.frames.length/2)].imgData, 0, 0);
+  }
+
+  // Trajectory
+  if (state.bgsTraj.length > 0) {
+    const canvas = document.getElementById('bgs-traj-canvas');
+    canvas.width = 640; canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    if (state.frames.length > 0) ctx.putImageData(state.frames[0].imgData, 0, 0);
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 640, 360);
+    ctx.globalAlpha = 1;
+    const n = state.bgsTraj.length;
+    ctx.beginPath();
+    state.bgsTraj.forEach((p, i) => {
+      const col = `hsl(${180 + i/n*180}, 80%, 55%)`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2, 0, Math.PI*2);
+      ctx.fillStyle = col;
+      ctx.fill();
+    });
+  }
+
+  // Signal chart
+  drawLineChart(document.getElementById('bgs-signal-chart'), [state.signalBGS], ['#00e5c0'], 100, 'FG pixels');
+}
+
+// ══════════════════════════════════════════════════════════
+// 3D TRAJECTORY
+// ══════════════════════════════════════════════════════════
+function loadDemoTraj3D() {
+  const n = 300;
+  const traj = [];
+  for (let i = 0; i < n; i++) {
+    const t = i / (n-1);
+    traj.push({
+      t: t * 10,
+      x: 320 + Math.sin(t * 12) * 80 + t * 30,
+      y: 180 + Math.cos(t * 6) * 60 + t * 20,
+      z: 0.3 + Math.sin(t * 8) * 0.2 + t * 0.1
+    });
+  }
+  state.traj3d = traj;
+  updateTraj3DMetrics();
+  drawTraj3D();
+  drawTrajProjections();
+  log('Trajectoire 3D de démo chargée', 'ok');
+}
+
+function loadTraj3DData(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const lines = e.target.result.split('\n').filter(l => l.trim());
+    const traj = [];
+    lines.slice(1).forEach(line => {
+      const parts = line.split(',');
+      if (parts.length >= 4) {
+        traj.push({ t: parseFloat(parts[0]), x: parseFloat(parts[1]), y: parseFloat(parts[2]), z: parseFloat(parts[3]) });
+      }
+    });
+    if (traj.length > 0) {
+      state.traj3d = traj;
+      updateTraj3DMetrics();
+      drawTraj3D();
+      drawTrajProjections();
+      log(`Trajectoire chargée : ${traj.length} points`, 'ok');
+    }
+  };
+  reader.readAsText(file);
+}
+
+function updateTraj3DMetrics() {
+  const t = state.traj3d;
+  if (!t || t.length === 0) return;
+  document.getElementById('traj-points').textContent = t.length;
+  document.getElementById('traj-rangex').textContent = `${Math.round(Math.min(...t.map(p=>p.x)))}–${Math.round(Math.max(...t.map(p=>p.x)))}px`;
+  document.getElementById('traj-rangey').textContent = `${Math.round(Math.min(...t.map(p=>p.y)))}–${Math.round(Math.max(...t.map(p=>p.y)))}px`;
+  document.getElementById('traj-rangez').textContent = `${Math.min(...t.map(p=>p.z)).toFixed(2)}–${Math.max(...t.map(p=>p.z)).toFixed(2)}`;
+}
+
+function drawTraj3D() {
+  const canvas = document.getElementById('traj3d-canvas');
+  const traj = state.traj3d;
+  if (!traj || traj.length === 0) return;
+
+  const W = canvas.clientWidth || 600;
+  canvas.width = W; canvas.height = 380;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, W, 380);
+
+  // Normalize coords
+  const xs = traj.map(p=>p.x), ys = traj.map(p=>p.y), zs = traj.map(p=>p.z);
+  const cx = (Math.max(...xs)+Math.min(...xs))/2;
+  const cy = (Math.max(...ys)+Math.min(...ys))/2;
+  const cz = (Math.max(...zs)+Math.min(...zs))/2;
+  const scale3d = 1.5 / Math.max(Math.max(...xs)-Math.min(...xs), Math.max(...ys)-Math.min(...ys), Math.max(...zs)-Math.min(...zs), 0.01) * 120;
+
+  const cosX = Math.cos(state.traj3dRotX), sinX = Math.sin(state.traj3dRotX);
+  const cosY = Math.cos(state.traj3dRotY), sinY = Math.sin(state.traj3dRotY);
+
+  function project(x, y, z) {
+    const nx = (x-cx)*scale3d, ny = (y-cy)*scale3d, nz = (z-cz)*scale3d*80;
+    const y1 = ny*cosX - nz*sinX, z1 = ny*sinX + nz*cosX;
+    const x2 = nx*cosY + z1*sinY;
+    const z2 = -nx*sinY + z1*cosY;
+    const zoom = state.traj3dZoom;
+    const fov = 400 / (400 + z2*zoom);
+    return { sx: W/2 + x2*zoom*fov, sy: 190 + y1*zoom*fov, depth: z2 };
+  }
+
+  // Draw axes
+  const axisLen = 60;
+  [['X','#3b9eff',axisLen,0,0],['Y','#ff6b6b',0,axisLen,0],['Z','#00e5c0',0,0,1]].forEach(([label, color, dx, dy, dz]) => {
+    const o = project(cx, cy, cz);
+    const e = project(cx+dx, cy+dy, cz+dz*0.5);
+    ctx.beginPath(); ctx.strokeStyle = color+'66'; ctx.lineWidth = 1;
+    ctx.moveTo(o.sx, o.sy); ctx.lineTo(e.sx, e.sy); ctx.stroke();
+    ctx.fillStyle = color; ctx.font = '10px JetBrains Mono'; ctx.fillText(label, e.sx+4, e.sy);
+  });
+
+  // Draw trajectory
+  const n = traj.length;
+  for (let i = 1; i < n; i++) {
+    const p1 = project(traj[i-1].x, traj[i-1].y, traj[i-1].z);
+    const p2 = project(traj[i].x, traj[i].y, traj[i].z);
+    const t = i / (n-1);
+    // Plasma colormap
+    const r = Math.round(13 + t * 235);
+    const g2 = Math.round(8 + t * 25 + t*t * 200);
+    const b = Math.round(135 + t * 80 - t*t * 200);
+    ctx.beginPath();
+    ctx.strokeStyle = `rgb(${Math.max(0,Math.min(255,r))},${Math.max(0,Math.min(255,g2))},${Math.max(0,Math.min(255,b))})`;
+    ctx.lineWidth = 1.5;
+    ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+  }
+
+  // Start / end markers
+  const start = project(traj[0].x, traj[0].y, traj[0].z);
+  const end = project(traj[n-1].x, traj[n-1].y, traj[n-1].z);
+  ctx.beginPath(); ctx.arc(start.sx, start.sy, 5, 0, Math.PI*2);
+  ctx.fillStyle = '#00e5c0'; ctx.fill();
+  ctx.beginPath(); ctx.arc(end.sx, end.sy, 5, 0, Math.PI*2);
+  ctx.fillStyle = '#ff6b6b'; ctx.fill();
+
+  // Legend
+  ctx.font = '10px JetBrains Mono';
+  ctx.fillStyle = '#00e5c0'; ctx.fillText('● Départ', 12, 20);
+  ctx.fillStyle = '#ff6b6b'; ctx.fillText('● Arrivée', 12, 34);
+}
+
+function drawTrajProjections() {
+  if (!state.traj3d) return;
+  const t = state.traj3d;
+  drawLineChart(document.getElementById('traj-xt-chart'), [t.map(p=>p.x)], ['#3b9eff'], 100);
+  drawLineChart(document.getElementById('traj-zt-chart'), [t.map(p=>p.z)], ['#a78bfa'], 100);
+}
+
+// 3D rotation events
+const c3d = document.getElementById('traj3d-canvas');
+c3d.addEventListener('mousedown', e => { state.traj3dDrag=true; state.traj3dLastX=e.clientX; state.traj3dLastY=e.clientY; });
+window.addEventListener('mousemove', e => {
+  if (!state.traj3dDrag) return;
+  state.traj3dRotY += (e.clientX-state.traj3dLastX)*0.008;
+  state.traj3dRotX += (e.clientY-state.traj3dLastY)*0.008;
+  state.traj3dLastX=e.clientX; state.traj3dLastY=e.clientY;
+  if (state.traj3d) drawTraj3D();
+});
+window.addEventListener('mouseup', () => { state.traj3dDrag=false; });
+c3d.addEventListener('wheel', e => {
+  e.preventDefault();
+  state.traj3dZoom = Math.max(0.3, Math.min(5, state.traj3dZoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+  if (state.traj3d) drawTraj3D();
+}, {passive:false});
+
+// ══════════════════════════════════════════════════════════
+// DEEPSORT DEMO
+// ══════════════════════════════════════════════════════════
+function loadDemoDeepSORT() {
+  const n = state.frames.length || 300;
+  const fps = state.fps || 30;
+  const tracks = {
+    1: { frames: Array.from({length:180}, (_,i)=>i), depths: Array.from({length:180}, (_,i)=>0.4+Math.sin(i*0.1)*0.15), boxes: [] },
+    2: { frames: Array.from({length:120}, (_,i)=>i+30), depths: Array.from({length:120}, (_,i)=>0.6+Math.cos(i*0.08)*0.1), boxes: [] },
+    3: { frames: Array.from({length:90}, (_,i)=>i+80), depths: Array.from({length:90}, (_,i)=>0.3+Math.sin(i*0.15)*0.2), boxes: [] },
+  };
+  state.deepSortTracks = tracks;
+  renderDeepSORT(fps);
+  log('Données DeepSORT démo chargées', 'ok');
+}
+
+function loadDeepSORTData(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      state.deepSortTracks = JSON.parse(e.target.result);
+      renderDeepSORT(state.fps || 30);
+      log('DeepSORT data importée', 'ok');
+    } catch(err) { log('Erreur lecture JSON: ' + err.message, 'err'); }
+  };
+  reader.readAsText(file);
+}
+
+function renderDeepSORT(fps) {
+  const tracks = state.deepSortTracks;
+  if (!tracks) return;
+  const ids = Object.keys(tracks);
+  const totalFrames = Math.max(...ids.map(id => tracks[id].frames[tracks[id].frames.length-1] || 0)) + 1;
+
+  document.getElementById('ds-tracks').textContent = ids.length;
+  const maxActive = 3;
+  document.getElementById('ds-maxactive').textContent = maxActive;
+  const avgDur = ids.reduce((sum, id) => sum + tracks[id].frames.length, 0) / ids.length / fps;
+  document.getElementById('ds-avgdur').textContent = avgDur.toFixed(1);
+  const allDepths = ids.flatMap(id => tracks[id].depths || []);
+  document.getElementById('ds-depth').textContent = (allDepths.reduce((a,b)=>a+b,0)/allDepths.length).toFixed(3);
+
+  // Timeline
+  const tlCanvas = document.getElementById('ds-timeline');
+  const W = tlCanvas.clientWidth || 600;
+  tlCanvas.width = W; tlCanvas.height = 120;
+  const ctx = tlCanvas.getContext('2d');
+  ctx.clearRect(0, 0, W, 120);
+  const rowH = Math.min(24, 100 / ids.length);
+  ids.forEach((id, i) => {
+    const t = tracks[id];
+    const color = MULTI_COLORS[i % MULTI_COLORS.length];
+    const x1 = (t.frames[0] / totalFrames) * W;
+    const x2 = (t.frames[t.frames.length-1] / totalFrames) * W;
+    const y = 10 + i * (rowH + 4);
+    ctx.fillStyle = color + '33';
+    ctx.fillRect(x1, y, x2-x1, rowH);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x1, y, x2-x1, rowH);
+    ctx.fillStyle = color;
+    ctx.font = '10px JetBrains Mono';
+    ctx.fillText(`ID ${id}`, x1+4, y+rowH-4);
+  });
+
+  // Depth chart
+  const depthSigs = ids.map(id => {
+    const sig = new Array(totalFrames).fill(null);
+    tracks[id].frames.forEach((f, i) => { if (tracks[id].depths) sig[f] = tracks[id].depths[i]; });
+    return sig.map(v => v === null ? NaN : v).filter(v => !isNaN(v));
+  });
+  drawLineChart(document.getElementById('ds-depth-chart'), depthSigs, MULTI_COLORS.slice(0, ids.length), 120);
+
+  // Summary
+  document.getElementById('ds-summary').innerHTML = ids.map(id => {
+    const t = tracks[id];
+    const dur = t.frames.length / fps;
+    const depths = t.depths || [];
+    const avgD = depths.length ? depths.reduce((a,b)=>a+b,0)/depths.length : 0;
+    return `<div>ID ${id.padStart(3)} | ${t.frames.length.toString().padStart(4)} frames | t=[${(t.frames[0]/fps).toFixed(1)}s→${(t.frames[t.frames.length-1]/fps).toFixed(1)}s] | prof. moy: ${avgD.toFixed(3)}</div>`;
+  }).join('');
+}
+
+// ══════════════════════════════════════════════════════════
+// COMPARE
+// ══════════════════════════════════════════════════════════
+let compareMode = 'overlay';
+
+function switchCompareMode(el, mode) {
+  document.querySelectorAll('.method-tab').forEach(e => e.classList.remove('active'));
+  el.classList.add('active');
+  compareMode = mode;
+  drawCompareMain();
+}
+
+function drawCompareMain() {
+  const canvas = document.getElementById('compare-main-chart');
+  const sigs = [state.signalFB, state.signalLK, state.signalRAFT, state.signalBGS];
+  const colors = ['#3b9eff','#ff6b6b','#00e5c0','#ffd166'];
+  const names = ['Farneback','Lucas-Kanade','RAFT','BGS'];
+
+  // Normalize all to [0,1]
+  const normalized = sigs.map(s => {
+    if (!s || s.length === 0) return [];
+    const max = Math.max(...s), min = Math.min(...s);
+    return s.map(v => (v - min) / (max - min + 1e-8));
+  }).filter(s => s.length > 0);
+
+  if (compareMode === 'diff' && normalized.length >= 2) {
+    const diff = normalized[0].map((v, i) => i < normalized[1].length ? v - normalized[1][i] : 0);
+    drawLineChart(canvas, [diff], ['#a78bfa'], 200, 'Différence FB–LK');
+  } else if (compareMode === 'scatter') {
+    drawScatter(canvas, normalized[0], normalized[1], 200);
+  } else {
+    drawLineChart(canvas, normalized, colors.slice(0, normalized.length), 200, 'Overlay normalisé');
+  }
+}
+
+function drawScatter(canvas, x, y, height) {
+  if (!canvas || !x || !y || x.length === 0 || y.length === 0) return;
+  const W = canvas.clientWidth || 400;
+  canvas.width = W; canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const pad = 30;
+  ctx.clearRect(0, 0, W, height);
+  const n = Math.min(x.length, y.length);
+  // Grid
+  ctx.strokeStyle = 'rgba(99,180,255,0.1)'; ctx.lineWidth = 0.5;
+  [0,.25,.5,.75,1].forEach(v => {
+    const px = pad + v*(W-2*pad), py = pad + v*(height-2*pad);
+    ctx.beginPath(); ctx.moveTo(px, pad); ctx.lineTo(px, height-pad); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad, py); ctx.lineTo(W-pad, py); ctx.stroke();
+  });
+  // Diagonal
+  ctx.strokeStyle = '#ffd16633'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(pad, height-pad); ctx.lineTo(W-pad, pad); ctx.stroke();
+  // Points
+  for (let i = 0; i < n; i++) {
+    const px = pad + x[i]*(W-2*pad);
+    const py = height - pad - y[i]*(height-2*pad);
+    const t = i/n;
+    ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI*2);
+    ctx.fillStyle = `hsla(${200+t*60},70%,60%,0.6)`;
+    ctx.fill();
+  }
+}
+
+function buildCompareTable() {
+  const methods = [
+    { name: 'Farneback', type: 'Dense', sig: state.signalFB, color: '#3b9eff', speed: 'Rapide' },
+    { name: 'Lucas-Kanade', type: 'Sparse', sig: state.signalLK, color: '#ff6b6b', speed: 'Très rapide' },
+    { name: 'RAFT', type: 'Deep', sig: state.signalRAFT, color: '#00e5c0', speed: 'Lent' },
+    { name: 'BGS (MOG2)', type: 'BG Sub.', sig: state.signalBGS, color: '#ffd166', speed: 'Rapide' },
+  ].filter(m => m.sig && m.sig.length > 0);
+
+  const tbody = document.getElementById('compare-table-body');
+  if (methods.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text2);padding:20px;">Lancez une analyse pour voir les comparaisons</td></tr>';
+    return;
+  }
+
+  const fb = state.signalFB;
+  tbody.innerHTML = methods.map(m => {
+    const peaks = findPeaks(m.sig, 10);
+    const cadence = fb.length > 0 ? (peaks.length / (m.sig.length / state.fps) * 60).toFixed(1) : '—';
+    const corr = m.name !== 'Farneback' && fb.length > 0 ? correlation(m.sig, fb).toFixed(3) : '—';
+    return `<tr style="border-bottom:1px solid var(--border);">
+      <td style="padding:8px; display:flex; align-items:center; gap:8px;">
+        <span style="color:${m.color}; font-size:14px;">■</span> ${m.name}
+      </td>
+      <td style="text-align:right; padding:8px; color:var(--text2);">${m.type}</td>
+      <td style="text-align:right; padding:8px; color:var(--accent2); font-family:var(--font-mono);">${peaks.length}</td>
+      <td style="text-align:right; padding:8px; font-family:var(--font-mono);">${cadence}</td>
+      <td style="text-align:right; padding:8px; color:var(--accent); font-family:var(--font-mono);">${corr}</td>
+      <td style="text-align:right; padding:8px; color:var(--text2);">${m.speed}</td>
+    </tr>`;
+  }).join('');
+}
+
+function buildCorrMatrix() {
+  const methods = ['Farneback','LK','RAFT','BGS'];
+  const sigs = [state.signalFB, state.signalLK, state.signalRAFT, state.signalBGS];
+  const container = document.getElementById('compare-corr-matrix');
+  container.style.gridTemplateColumns = 'repeat(4,1fr)';
+  container.innerHTML = '';
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 4; j++) {
+      const div = document.createElement('div');
+      div.className = 'corr-cell';
+      if (!sigs[i] || !sigs[j] || sigs[i].length === 0 || sigs[j].length === 0) {
+        div.textContent = '—';
+        div.style.background = 'var(--bg3)';
+        div.style.color = 'var(--text2)';
+      } else {
+        const c = i === j ? 1 : correlation(sigs[i], sigs[j]);
+        div.textContent = c.toFixed(2);
+        div.style.background = `rgba(59,158,255,${0.05+c*0.35})`;
+        div.style.color = c > 0.5 ? '#3b9eff' : c > 0 ? '#ffd166' : '#ff6b6b';
+      }
+      div.style.border = '1px solid rgba(99,180,255,0.1)';
+      div.style.fontSize = '11px';
+      container.appendChild(div);
+    }
+  }
+  // Labels row at top
+  container.style.gridTemplateColumns = `60px repeat(4, 1fr)`;
+  // Simple approach: rebuild with labels
+}
+
+// ══════════════════════════════════════════════════════════
+// MAIN ANALYSIS ORCHESTRATOR
+// ══════════════════════════════════════════════════════════
+async function runAnalysis() {
+  if (state.frames.length === 0) {
+    await extractFrames();
+  }
+  if (state.frames.length === 0) { log('Impossible d\'extraire les frames', 'err'); return; }
+
+  log('=== Lancement analyse complète ===', 'info');
+  document.getElementById('home-status-badge').textContent = 'Calcul...';
+  document.getElementById('home-status-badge').className = 'status-badge running';
+
+  setProgress(10);
+  computeFarneback();
+  setProgress(35);
+
+  computeLK();
+  setProgress(60);
+
+  computeBGS();
+  setProgress(75);
+
+  // Compute peaks
+  state.peaksFB = findPeaks(state.signalFB, 10);
+  state.peaksLK = findPeaks(state.signalLK, 10);
+
+  computePhases();
+
+  setProgress(90);
+  state.analyzed = true;
+
+  // Update all metrics
+  updateFarnebackMetrics();
+  updateLKMetrics();
+  updateCompare();
+  updateDashboard();
+
+  setProgress(100);
+  document.getElementById('home-status-badge').textContent = 'Analysé ✓';
+  document.getElementById('home-status-badge').className = 'status-badge ready';
+  document.getElementById('header-status').textContent = 'Analyse terminée';
+  log('=== Analyse terminée ===', 'ok');
+
+  refreshAllCharts();
+}
+
+function updateFarnebackMetrics() {
+  const fps = state.fps;
+  const sig = state.signalFB;
+  const peaks = state.peaksFB;
+  if (sig.length === 0) return;
+  const duration = sig.length / fps;
+  const cadence = peaks.length / (duration / 60);
+  const avgMag = sig.reduce((a,b)=>a+b,0)/sig.length;
+  const interPeak = peaks.length > 1 ? peaks.slice(1).map((p,i) => (p-peaks[i])/fps) : [];
+  const avgDur = interPeak.length > 0 ? interPeak.reduce((a,b)=>a+b,0)/interPeak.length : 0;
+
+  document.getElementById('fb-reps').textContent = peaks.length;
+  document.getElementById('fb-cadence').innerHTML = cadence.toFixed(1) + ' <span class="unit">reps/min</span>';
+  document.getElementById('fb-avgdur').innerHTML = avgDur.toFixed(2) + ' <span class="unit">s</span>';
+  document.getElementById('fb-avgmag').textContent = avgMag.toFixed(3);
+  document.getElementById('farneback-status').textContent = 'Calculé ✓';
+  document.getElementById('farneback-status').className = 'status-badge ready';
+}
+
+function updateLKMetrics() {
+  const sig = state.signalLK;
+  const peaks = state.peaksLK;
+  if (sig.length === 0) return;
+  const duration = sig.length / state.fps;
+  const cadence = peaks.length / (duration / 60);
+  const mean = sig.reduce((a,b)=>a+b,0)/sig.length;
+  const std = Math.sqrt(sig.reduce((a,b)=>a+(b-mean)**2,0)/sig.length);
+  const snr = std > 0 ? (mean/std).toFixed(2) : '—';
+  const corr = state.signalFB.length > 0 ? correlation(sig, state.signalFB).toFixed(3) : '—';
+
+  document.getElementById('lk-points').textContent = '~' + Math.round(state.roi ? (state.roi.w/10)*(state.roi.h/10) : 200);
+  document.getElementById('lk-reps').textContent = peaks.length;
+  document.getElementById('lk-cadence').innerHTML = cadence.toFixed(1) + ' <span class="unit">reps/min</span>';
+  document.getElementById('lk-snr').textContent = snr;
+  document.getElementById('lk-corr').textContent = corr;
+  document.getElementById('lk-status').textContent = 'Calculé ✓';
+  document.getElementById('lk-status').className = 'status-badge ready';
+}
+
+function updateCompare() {
+  buildCompareTable();
+  buildCorrMatrix();
+  drawCompareMain();
+}
+
+function updateDashboard() {
+  const fps = state.fps;
+  const sig = state.signalFB;
+  const peaks = state.peaksFB;
+  if (sig.length === 0) return;
+  document.getElementById('dash-frames').textContent = state.frames.length;
+  document.getElementById('dash-reps').textContent = peaks.length;
+  document.getElementById('dash-cadence').innerHTML = (peaks.length/(sig.length/fps/60)).toFixed(1) + ' <span class="unit">rpm</span>';
+  document.getElementById('dash-stride').textContent = state.autoStride;
+}
+
+function refreshAllCharts() {
+  if (!state.analyzed) return;
+  // Farneback
+  const smooth = smoothSignal(state.signalFB, 11);
+  drawLineChart(document.getElementById('farneback-chart'), [state.signalFB, smooth, state.peaksFB.map(p=>smooth[p])], ['#3b9eff44','#3b9eff',''], 160);
+  // Draw peak dots
+  if (smooth.length > 0) {
+    const canvas = document.getElementById('farneback-chart');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const pad = {l:36,r:12,t:20,b:24};
+    const maxV = Math.max(...smooth)*1.05;
+    state.peaksFB.forEach(p => {
+      const x = pad.l + (p/(smooth.length-1))*(W-pad.l-pad.r);
+      const y = pad.t + (H-pad.t-pad.b) - (smooth[p]/maxV)*(H-pad.t-pad.b);
+      ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI*2);
+      ctx.fillStyle = '#ff6b6b'; ctx.fill();
+    });
+  }
+
+  // LK
+  drawLineChart(document.getElementById('lk-chart'), [state.signalLK, smoothSignal(state.signalLK, 11)], ['#ff6b6b44','#ff6b6b'], 160);
+  drawLineChart(document.getElementById('lk-compare-chart'), [
+    state.signalFB.length ? state.signalFB.map(v=>v/Math.max(...state.signalFB)||0) : [],
+    state.signalLK.length ? state.signalLK.map(v=>v/Math.max(...state.signalLK)||0) : []
+  ], ['#3b9eff','#ff6b6b'], 120);
+
+  // Phases
+  drawLineChart(document.getElementById('phases-chart'), [
+    state.signalDY.length ? smoothSignal(state.signalDY, 11) : [],
+  ], ['#a78bfa'], 180);
+  drawLineChart(document.getElementById('phases-dxdy-chart'), [
+    smoothSignal(state.signalDX, 11), smoothSignal(state.signalDY, 11)
+  ], ['#3b9eff','#ff6b6b'], 100);
+
+  // Compare
+  drawCompareMain();
+
+  // Dashboard
+  drawLineChart(document.getElementById('dash-signals'), [
+    smoothSignal(state.signalFB, 11), smoothSignal(state.signalLK, 11)
+  ], ['#3b9eff','#ff6b6b'], 140);
+  drawLineChart(document.getElementById('dash-phases'), [smoothSignal(state.signalDY, 11)], ['#a78bfa'], 140);
+
+  // Reps chart (bar)
+  if (state.peaksFB.length > 1) {
+    const interPeak = state.peaksFB.slice(1).map((p,i)=>(p-state.peaksFB[i])/state.fps);
+    drawBarChart(document.getElementById('farneback-reps-chart'), interPeak, '#3b9eff', 100,
+      interPeak.map((_,i)=>String(i+1)));
+    drawBarChart(document.getElementById('dash-reps-chart'), interPeak, '#3b9eff', 130);
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+// MISC
+// ══════════════════════════════════════════════════════════
+function resetAll() {
+  Object.assign(state, {
+    frames: [], signalFB: [], signalLK: [], signalDX: [], signalDY: [],
+    signalBGS: [], signalRAFT: [], peaksFB: [], peaksLK: [],
+    heatmap: null, bgsTraj: [], traj3d: null, deepSortTracks: null,
+    multiROIs: [], multiSignals: [], analyzed: false, autoStride: 1,
+  });
+  document.getElementById('stride-card').style.display = 'none';
+  document.getElementById('video-preview-section').style.display = 'none';
+  document.getElementById('home-status-badge').textContent = 'Idle';
+  document.getElementById('home-status-badge').className = 'status-badge idle';
+  document.getElementById('header-status').textContent = 'Prêt — chargez une vidéo';
+  document.getElementById('video-name').textContent = '';
+  document.getElementById('log-console').innerHTML = '<span class="log-line log-info">// Reset effectué.</span>';
+  setProgress(0);
+  log('Application réinitialisée', 'ok');
+}
+
+function loadRAFTData(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const lines = e.target.result.split('\n').filter(l=>l.trim());
+    const signal = lines.slice(1).map(l => parseFloat(l.split(',')[1])).filter(v=>!isNaN(v));
+    if (signal.length > 0) {
+      state.signalRAFT = signal;
+      document.getElementById('raft-flows').textContent = signal.length;
+      document.getElementById('raft-avgmag').textContent = (signal.reduce((a,b)=>a+b,0)/signal.length).toFixed(3);
+      if (state.signalFB.length > 0) {
+        const c = correlation(signal, state.signalFB);
+        document.getElementById('raft-corr').textContent = c.toFixed(3);
+      }
+      drawLineChart(document.getElementById('raft-signal-chart'),
+        [signal, state.signalFB].filter(s=>s.length>0),
+        ['#00e5c0','#3b9eff'], 160);
+      log('RAFT data chargée', 'ok');
+    }
+  };
+  reader.readAsText(file);
+}
+
+function exportDashboard() {
+  log('Export dashboard (fonctionnalité navigateur limitée)', 'warn');
+}
+</script>
+</body>
+</html>

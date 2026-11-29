@@ -1,0 +1,1472 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MotionLab — Analyseur Vidéo</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #080c12;
+    --surface: #0e1520;
+    --surface2: #141d2b;
+    --surface3: #1a2538;
+    --border: rgba(255,255,255,0.07);
+    --accent: #00e5ff;
+    --accent2: #ff3b6b;
+    --accent3: #a78bfa;
+    --accent4: #34d399;
+    --accent5: #fbbf24;
+    --text: #e2eaf6;
+    --muted: #5a6a80;
+    --panel-w: 340px;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'JetBrains Mono', monospace;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ─── noise overlay ─────────────────────────── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+    pointer-events: none; z-index: 9999; opacity: .4;
+  }
+
+  /* ─── header ────────────────────────────────── */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 28px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(8,12,18,0.95);
+    backdrop-filter: blur(12px);
+    position: sticky; top: 0; z-index: 100;
+  }
+  .logo {
+    font-family: 'Syne', sans-serif;
+    font-weight: 800; font-size: 1.3rem;
+    letter-spacing: -0.02em; color: #fff;
+  }
+  .logo span { color: var(--accent); }
+  .nav-tabs {
+    display: flex; gap: 4px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px;
+  }
+  .nav-tab {
+    padding: 7px 18px;
+    border-radius: 6px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem; font-weight: 600;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    cursor: pointer; border: none;
+    color: var(--muted); background: transparent;
+    transition: all .2s;
+  }
+  .nav-tab.active {
+    background: var(--accent); color: #000;
+  }
+  .nav-tab:hover:not(.active) { color: var(--text); background: var(--surface3); }
+
+  .status-dot {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 0.7rem; color: var(--muted);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent4);
+         box-shadow: 0 0 8px var(--accent4); animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+  /* ─── main layout ───────────────────────────── */
+  .app { display: flex; height: calc(100vh - 57px); }
+
+  /* ─── sidebar ───────────────────────────────── */
+  aside {
+    width: var(--panel-w); min-width: var(--panel-w);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    overflow-y: auto;
+  }
+  .section-label {
+    font-size: 0.62rem; font-weight: 700; letter-spacing: 0.15em;
+    text-transform: uppercase; color: var(--muted);
+    padding: 20px 20px 10px;
+  }
+
+  /* upload zone */
+  .upload-zone {
+    margin: 0 16px 16px;
+    border: 2px dashed var(--border);
+    border-radius: 10px; padding: 24px 16px;
+    text-align: center; cursor: pointer;
+    transition: all .25s; position: relative; overflow: hidden;
+  }
+  .upload-zone::after {
+    content: ''; position: absolute; inset: 0;
+    background: radial-gradient(circle at 50% 120%, rgba(0,229,255,0.05), transparent 70%);
+    pointer-events: none;
+  }
+  .upload-zone:hover, .upload-zone.drag { border-color: var(--accent); background: rgba(0,229,255,0.04); }
+  .upload-zone.has-file { border-color: var(--accent4); border-style: solid; }
+  .upload-icon { font-size: 2rem; margin-bottom: 8px; }
+  .upload-zone p { font-size: 0.72rem; color: var(--muted); line-height: 1.6; }
+  .upload-zone .filename { color: var(--accent4); font-weight: 600; margin-top: 4px; display: none; }
+  .upload-zone.has-file .filename { display: block; }
+  .upload-zone.has-file .hint { display: none; }
+  #fileInput { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+  /* feature cards */
+  .feature-list { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .feature-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 14px;
+    cursor: pointer;
+    transition: all .2s;
+    position: relative;
+    overflow: hidden;
+    background: var(--surface2);
+  }
+  .feature-card::before {
+    content: '';
+    position: absolute; left: 0; top: 0; bottom: 0;
+    width: 3px;
+    background: var(--clr);
+    border-radius: 3px 0 0 3px;
+    transform: scaleY(0); transition: transform .2s;
+  }
+  .feature-card:hover::before, .feature-card.selected::before { transform: scaleY(1); }
+  .feature-card.selected {
+    border-color: var(--clr);
+    background: color-mix(in srgb, var(--clr) 8%, var(--surface2));
+  }
+  .fc-header { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .fc-badge {
+    width: 28px; height: 28px; border-radius: 7px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.85rem;
+    background: color-mix(in srgb, var(--clr) 20%, transparent);
+    border: 1px solid color-mix(in srgb, var(--clr) 40%, transparent);
+  }
+  .fc-name { font-family: 'Syne', sans-serif; font-size: 0.85rem; font-weight: 700; }
+  .fc-tag {
+    margin-left: auto; font-size: 0.6rem; font-weight: 700;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 20px;
+    background: color-mix(in srgb, var(--clr) 15%, transparent);
+    color: var(--clr);
+  }
+  .fc-desc { font-size: 0.68rem; color: var(--muted); line-height: 1.55; }
+
+  /* vs badge on card */
+  .fc-vs-btn {
+    position: absolute; right: 10px; bottom: 10px;
+    font-size: 0.58rem; font-weight: 700; letter-spacing: 0.1em;
+    padding: 3px 8px; border-radius: 4px; border: 1px solid var(--border);
+    background: var(--surface3); color: var(--muted); cursor: pointer;
+    opacity: 0; transition: opacity .2s;
+  }
+  .feature-card:hover .fc-vs-btn { opacity: 1; }
+  .fc-vs-btn.added { opacity: 1; border-color: var(--accent5); color: var(--accent5); background: rgba(251,191,36,0.08); }
+
+  /* config params */
+  .params-box { padding: 0 16px 16px; }
+  .param-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+  .param-row label { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; }
+  .param-row input[type=range] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 4px;
+    border-radius: 2px; background: var(--surface3);
+    outline: none;
+  }
+  .param-row input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--accent); cursor: pointer;
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .param-val { font-size: 0.7rem; color: var(--accent); font-weight: 600; }
+  select {
+    background: var(--surface3); border: 1px solid var(--border);
+    color: var(--text); padding: 7px 10px; border-radius: 6px;
+    font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;
+    width: 100%; cursor: pointer;
+  }
+
+  /* run button */
+  .run-btn {
+    margin: 8px 16px 20px;
+    width: calc(100% - 32px);
+    padding: 13px;
+    background: var(--accent); color: #000;
+    font-family: 'Syne', sans-serif; font-size: 0.85rem; font-weight: 800;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    border: none; border-radius: 8px; cursor: pointer;
+    transition: all .2s; position: relative; overflow: hidden;
+  }
+  .run-btn::after {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(135deg, rgba(255,255,255,0.15), transparent);
+  }
+  .run-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 25px rgba(0,229,255,0.35); }
+  .run-btn:active { transform: translateY(0); }
+  .run-btn:disabled { background: var(--surface3); color: var(--muted); cursor: not-allowed; transform: none; box-shadow: none; }
+
+  /* ─── main content ──────────────────────────── */
+  main {
+    flex: 1; overflow-y: auto;
+    padding: 24px;
+    display: flex; flex-direction: column; gap: 20px;
+  }
+
+  /* ─── view panels ───────────────────────────── */
+  .view { display: none; flex-direction: column; gap: 20px; }
+  .view.active { display: flex; }
+
+  /* analysis view */
+  .canvas-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    position: relative;
+    min-height: 300px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas { display: block; max-width: 100%; }
+  .canvas-placeholder {
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    color: var(--muted);
+  }
+  .canvas-placeholder .big { font-size: 3rem; }
+  .canvas-placeholder p { font-size: 0.75rem; max-width: 280px; text-align: center; line-height: 1.6; }
+
+  .canvas-overlay-info {
+    position: absolute; top: 12px; left: 12px;
+    display: flex; gap: 8px; flex-wrap: wrap;
+  }
+  .chip {
+    padding: 4px 10px; border-radius: 20px;
+    font-size: 0.65rem; font-weight: 700; letter-spacing: 0.08em;
+    border: 1px solid; backdrop-filter: blur(8px);
+  }
+
+  /* metrics row */
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+  }
+  .metric-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px;
+    position: relative; overflow: hidden;
+  }
+  .metric-card::after {
+    content: ''; position: absolute;
+    bottom: 0; left: 0; right: 0; height: 2px;
+    background: var(--clr, var(--accent));
+  }
+  .metric-label { font-size: 0.62rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 6px; }
+  .metric-val { font-family: 'Syne', sans-serif; font-size: 1.6rem; font-weight: 800; color: var(--clr, var(--accent)); }
+  .metric-sub { font-size: 0.65rem; color: var(--muted); margin-top: 2px; }
+
+  /* chart */
+  .chart-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px; padding: 20px;
+    position: relative;
+  }
+  .chart-title { font-family: 'Syne', sans-serif; font-size: 0.85rem; font-weight: 700; margin-bottom: 14px; }
+  .chart-title span { color: var(--muted); font-weight: 400; font-size: 0.72rem; }
+
+  /* progress bar */
+  .progress-wrap { margin-top: 8px; }
+  .progress-bar { height: 3px; background: var(--surface3); border-radius: 2px; overflow: hidden; }
+  .progress-fill { height: 100%; background: var(--accent); width: 0%; transition: width .1s; border-radius: 2px; }
+  .progress-text { font-size: 0.65rem; color: var(--muted); margin-top: 4px; }
+
+  /* ─── VS view ───────────────────────────────── */
+  .vs-header {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 20px 24px;
+  }
+  .vs-title { font-family: 'Syne', sans-serif; font-size: 1.4rem; font-weight: 800; }
+  .vs-title .vs { color: var(--accent2); font-size: 1.1rem; margin: 0 10px; }
+  .vs-clear {
+    font-size: 0.68rem; color: var(--muted); background: var(--surface2);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 12px; cursor: pointer;
+    font-family: 'JetBrains Mono', monospace;
+    transition: all .2s;
+  }
+  .vs-clear:hover { border-color: var(--accent2); color: var(--accent2); }
+
+  .vs-empty {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 60px 24px;
+    text-align: center; color: var(--muted);
+  }
+  .vs-empty .big { font-size: 3rem; margin-bottom: 12px; }
+  .vs-empty p { font-size: 0.75rem; line-height: 1.7; }
+
+  /* comparison table */
+  .vs-table-wrap {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden;
+  }
+  .vs-table {
+    width: 100%; border-collapse: collapse;
+  }
+  .vs-table th {
+    padding: 16px 20px; text-align: left;
+    font-family: 'Syne', sans-serif; font-size: 0.8rem; font-weight: 800;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface2);
+  }
+  .vs-table th:not(:first-child) { text-align: center; }
+  .vs-table td {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.72rem;
+    vertical-align: middle;
+  }
+  .vs-table tr:last-child td { border-bottom: none; }
+  .vs-table td:not(:first-child) { text-align: center; }
+  .vs-table tr:hover td { background: rgba(255,255,255,0.02); }
+  .row-label { color: var(--muted); font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.1em; }
+
+  .star-rating { display: flex; justify-content: center; gap: 3px; }
+  .star { font-size: 0.75rem; }
+  .star.on { color: var(--accent5); }
+  .star.off { color: var(--surface3); }
+
+  .badge-pill {
+    display: inline-block;
+    padding: 3px 10px; border-radius: 20px;
+    font-size: 0.62rem; font-weight: 700;
+  }
+  .badge-yes { background: rgba(52,211,153,0.12); color: var(--accent4); }
+  .badge-no  { background: rgba(255,59,107,0.12); color: var(--accent2); }
+  .badge-partial { background: rgba(251,191,36,0.12); color: var(--accent5); }
+
+  /* radar chart canvas */
+  .radar-wrap {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 20px;
+    display: flex; gap: 24px; align-items: flex-start;
+  }
+  .radar-canvas { flex: 0 0 auto; }
+  .radar-legend { flex: 1; }
+  .rl-title { font-family: 'Syne', sans-serif; font-size: 0.9rem; font-weight: 700; margin-bottom: 16px; }
+  .rl-item { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 16px; }
+  .rl-swatch { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; margin-top: 3px; }
+  .rl-name { font-size: 0.78rem; font-weight: 700; margin-bottom: 4px; }
+  .rl-pros, .rl-cons { font-size: 0.66rem; line-height: 1.6; }
+  .rl-pros { color: var(--accent4); }
+  .rl-cons { color: var(--accent2); }
+  .rl-label { font-size: 0.6rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+
+  /* vs cards */
+  .vs-cards {
+    display: grid; gap: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
+  .vs-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden;
+  }
+  .vc-head {
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 12px;
+    background: color-mix(in srgb, var(--clr) 6%, var(--surface2));
+    border-top: 3px solid var(--clr);
+  }
+  .vc-icon { font-size: 1.4rem; }
+  .vc-name { font-family: 'Syne', sans-serif; font-size: 0.95rem; font-weight: 800; }
+  .vc-body { padding: 16px 18px; }
+  .vc-section { margin-bottom: 14px; }
+  .vc-section-label { font-size: 0.6rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+  .vc-section-label::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .vc-point { font-size: 0.7rem; line-height: 1.6; padding: 3px 0; display: flex; gap: 8px; }
+  .vc-point .ico { flex-shrink: 0; }
+
+  /* ─── log panel ─────────────────────────────── */
+  .log-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px;
+    max-height: 200px; overflow-y: auto;
+  }
+  .log-line { font-size: 0.68rem; line-height: 1.8; color: var(--muted); }
+  .log-line .ts { color: var(--surface3); margin-right: 8px; }
+  .log-line.info .msg { color: var(--text); }
+  .log-line.ok .msg { color: var(--accent4); }
+  .log-line.warn .msg { color: var(--accent5); }
+  .log-line.err .msg { color: var(--accent2); }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--surface3); border-radius: 2px; }
+
+  /* ─── mini chart ────────────────────────────── */
+  .mini-chart-row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .mini-chart-block {
+    flex: 1; min-width: 200px;
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 14px;
+  }
+  .mcb-label { font-size: 0.62rem; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: .08em; }
+
+  /* tooltip */
+  .tooltip-wrap { position: relative; display: inline-block; }
+  .tooltip-wrap:hover .tooltip { display: block; }
+  .tooltip {
+    display: none; position: absolute; bottom: calc(100% + 6px); left: 50%;
+    transform: translateX(-50%);
+    background: var(--surface3); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px;
+    font-size: 0.65rem; white-space: nowrap;
+    pointer-events: none; z-index: 200;
+  }
+
+  @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  .anim { animation: fadeIn .3s ease both; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Motion<span>Lab</span></div>
+  <div class="nav-tabs">
+    <button class="nav-tab active" onclick="switchView('analyze')">Analyse</button>
+    <button class="nav-tab" onclick="switchView('vs')">VS Comparatif</button>
+  </div>
+  <div class="status-dot"><div class="dot"></div> Prêt</div>
+</header>
+
+<div class="app">
+  <!-- ───── Sidebar ───── -->
+  <aside>
+    <div class="section-label">Vidéo source</div>
+    <div class="upload-zone" id="uploadZone">
+      <input type="file" id="fileInput" accept="video/*">
+      <div class="upload-icon">🎬</div>
+      <p class="hint">Glisse ta vidéo ici<br><span style="color:var(--accent)">ou clique pour parcourir</span></p>
+      <p class="filename" id="filenameDisplay"></p>
+    </div>
+
+    <div class="section-label">Fonctionnalités</div>
+    <div class="feature-list" id="featureList"></div>
+
+    <div class="section-label">Paramètres</div>
+    <div class="params-box">
+      <div class="param-row">
+        <label>Résolution <span class="param-val" id="resVal">640×360</span></label>
+        <select id="resSelect" onchange="updateRes()">
+          <option value="480,270">480×270 (rapide)</option>
+          <option value="640,360" selected>640×360 (défaut)</option>
+          <option value="854,480">854×480 (précis)</option>
+          <option value="1280,720">1280×720 (haute qualité)</option>
+        </select>
+      </div>
+      <div class="param-row">
+        <label>Lissage Savitzky-Golay <span class="param-val" id="sgVal">11</span></label>
+        <input type="range" id="sgWindow" min="5" max="31" step="2" value="11" oninput="document.getElementById('sgVal').textContent=this.value">
+      </div>
+      <div class="param-row">
+        <label>Seuil détection pics <span class="param-val" id="thrVal">0.5σ</span></label>
+        <input type="range" id="thrSlider" min="0" max="2" step="0.1" value="0.5" oninput="document.getElementById('thrVal').textContent=this.value+'σ'">
+      </div>
+      <div class="param-row">
+        <label>Tracker</label>
+        <select id="trackerSelect">
+          <option value="CSRT">CSRT (précis, lent)</option>
+          <option value="KCF">KCF (rapide)</option>
+        </select>
+      </div>
+      <div class="param-row">
+        <label>Stride adaptatif <span class="param-val" id="strideVal">Auto</span></label>
+        <input type="range" id="strideSlider" min="1" max="8" step="1" value="1" oninput="updateStride(this.value)">
+      </div>
+    </div>
+
+    <button class="run-btn" id="runBtn" onclick="runAnalysis()">▶ Lancer l'analyse</button>
+
+    <div class="section-label">Log</div>
+    <div class="log-panel" id="logPanel">
+      <div class="log-line info"><span class="ts">00:00</span><span class="msg">MotionLab initialisé.</span></div>
+    </div>
+  </aside>
+
+  <!-- ───── Main ───── -->
+  <main>
+
+    <!-- ANALYSE VIEW -->
+    <div class="view active" id="view-analyze">
+      <div class="canvas-wrap" id="canvasWrap">
+        <div class="canvas-placeholder" id="canvasPlaceholder">
+          <div class="big">📹</div>
+          <p>Charge une vidéo et sélectionne une fonctionnalité pour visualiser le résultat ici.</p>
+        </div>
+        <canvas id="mainCanvas" style="display:none"></canvas>
+        <div class="canvas-overlay-info" id="overlayInfo"></div>
+      </div>
+
+      <div class="progress-wrap" id="progressWrap" style="display:none">
+        <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+        <div class="progress-text" id="progressText">Initialisation...</div>
+      </div>
+
+      <div class="metrics-grid" id="metricsGrid">
+        <div class="metric-card" style="--clr:var(--accent)">
+          <div class="metric-label">Répétitions</div>
+          <div class="metric-val" id="m-reps">—</div>
+          <div class="metric-sub">pics détectés</div>
+        </div>
+        <div class="metric-card" style="--clr:var(--accent3)">
+          <div class="metric-label">Cadence</div>
+          <div class="metric-val" id="m-cadence">—</div>
+          <div class="metric-sub">reps / minute</div>
+        </div>
+        <div class="metric-card" style="--clr:var(--accent4)">
+          <div class="metric-label">Durée moy./rep</div>
+          <div class="metric-val" id="m-dur">—</div>
+          <div class="metric-sub">secondes</div>
+        </div>
+        <div class="metric-card" style="--clr:var(--accent5)">
+          <div class="metric-label">Frames analysées</div>
+          <div class="metric-val" id="m-frames">—</div>
+          <div class="metric-sub">sur <span id="m-total">—</span></div>
+        </div>
+        <div class="metric-card" style="--clr:var(--accent2)">
+          <div class="metric-label">Magnitude max</div>
+          <div class="metric-val" id="m-mag">—</div>
+          <div class="metric-sub">px/frame</div>
+        </div>
+        <div class="metric-card" style="--clr:#c084fc">
+          <div class="metric-label">Index fatigue</div>
+          <div class="metric-val" id="m-fatigue">—</div>
+          <div class="metric-sub">tendance durée reps</div>
+        </div>
+      </div>
+
+      <div class="chart-wrap">
+        <div class="chart-title">Signal de mouvement <span>— optical flow magnitude</span></div>
+        <canvas id="signalChart" height="140" style="width:100%;display:block"></canvas>
+      </div>
+
+      <div class="mini-chart-row">
+        <div class="mini-chart-block">
+          <div class="mcb-label">Durée par répétition</div>
+          <canvas id="repDurChart" height="90" style="width:100%;display:block"></canvas>
+        </div>
+        <div class="mini-chart-block">
+          <div class="mcb-label">Phase montée / descente (dy)</div>
+          <canvas id="phaseChart" height="90" style="width:100%;display:block"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- VS VIEW -->
+    <div class="view" id="view-vs">
+      <div class="vs-header">
+        <div class="vs-title" id="vsTitle">Sélectionne des features <span class="vs">→</span> comparaison</div>
+        <button class="vs-clear" onclick="clearVs()">✕ Vider</button>
+      </div>
+
+      <div id="vsEmpty" class="vs-empty anim">
+        <div class="big">⚔️</div>
+        <p>Ajoute 2 ou plusieurs fonctionnalités via le bouton <strong>+ VS</strong><br>
+        sur les cartes de la sidebar pour lancer un comparatif.</p>
+      </div>
+
+      <div id="vsContent" style="display:none">
+        <div class="vs-cards" id="vsCards"></div>
+
+        <div class="radar-wrap">
+          <canvas id="radarChart" width="320" height="320" class="radar-canvas"></canvas>
+          <div class="radar-legend">
+            <div class="rl-title">Analyse comparative</div>
+            <div id="radarLegend"></div>
+          </div>
+        </div>
+
+        <div class="vs-table-wrap">
+          <table class="vs-table" id="vsTable">
+            <thead id="vsTableHead"></thead>
+            <tbody id="vsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<script>
+// ─────────────────────────────────────────────────────────────
+// FEATURE DATABASE
+// ─────────────────────────────────────────────────────────────
+const FEATURES = [
+  {
+    id: 'farneback',
+    name: 'Farneback',
+    icon: '🌊',
+    tag: 'Dense',
+    clr: '#00e5ff',
+    desc: 'Flux optique dense polynomial. Calcule un vecteur (dx,dy) pour chaque pixel.',
+    pros: [
+      'Couverture totale — chaque pixel a un vecteur',
+      'Implémentation native OpenCV, zéro dépendance GPU',
+      'Bon équilibre vitesse/précision sur des mouvements réguliers',
+      'Stable sur des textures uniformes',
+    ],
+    cons: [
+      'Sensible au bruit — bruit aléatoire génère de faux vecteurs',
+      'Faible sur les grands déplacements inter-frames (>25px)',
+      'Moins précis que les méthodes deep learning (RAFT)',
+      'Pas de sémantique : ne distingue pas corps / fond',
+    ],
+    scores: { precision: 3, vitesse: 4, robustesse: 3, deeplearing: 1, multisujet: 2, gpu: 1 },
+    usecase: 'Exercices lents, stabilité de caméra, mouvements de faible amplitude',
+    complexity: 'Faible',
+    gpu: false,
+    multiROI: true,
+    realtime: true,
+    depth3D: false,
+  },
+  {
+    id: 'lk',
+    name: 'Lucas-Kanade',
+    icon: '✨',
+    tag: 'Sparse',
+    clr: '#a78bfa',
+    desc: 'Flux optique sparse sur points Shi-Tomasi. Suit ~100 coins caractéristiques.',
+    pros: [
+      'Signal propre — seuls les points pertinents sont suivis',
+      'Très rapide : traitement temps-réel même sur CPU',
+      'Moins affecté par les zones de fond statique',
+      'Détection de la direction (dx, dy séparés)',
+    ],
+    cons: [
+      'Perd le suivi si le textures disparaissent (zone lisse)',
+      'Nécessite re-détection périodique des points',
+      'Signal discontinu quand les points sont perdus',
+      'Pas adapté aux grands objets homogènes',
+    ],
+    scores: { precision: 3, vitesse: 5, robustesse: 3, deeplearing: 1, multisujet: 3, gpu: 1 },
+    usecase: 'Mouvements rapides, suivi de points anatomiques précis (poignet, coude)',
+    complexity: 'Faible',
+    gpu: false,
+    multiROI: true,
+    realtime: true,
+    depth3D: false,
+  },
+  {
+    id: 'raft',
+    name: 'RAFT',
+    icon: '🧠',
+    tag: 'Deep',
+    clr: '#ff3b6b',
+    desc: 'Recurrent All-Pairs Field Transforms. Flux optique par réseau récurrent profond.',
+    pros: [
+      'Précision état de l\'art — meilleur sur MPI-Sintel & KITTI',
+      'Robuste aux occlusions et grands déplacements',
+      'Gère les textures complexes et les déformations',
+      'Flux sub-pixel sur chaque pixel',
+    ],
+    cons: [
+      'Nécessite GPU pour un usage temps réel (lent sur CPU)',
+      'Dépendance PyTorch + téléchargement des poids (~21MB)',
+      'Latence élevée : ~50-200ms par paire selon le GPU',
+      'Complexité d\'intégration plus élevée',
+    ],
+    scores: { precision: 5, vitesse: 2, robustesse: 5, deeplearing: 5, multisujet: 3, gpu: 5 },
+    usecase: 'Analyse biomécanique fine, post-traitement hors temps réel, recherche',
+    complexity: 'Élevée',
+    gpu: true,
+    multiROI: true,
+    realtime: false,
+    depth3D: true,
+  },
+  {
+    id: 'bgs',
+    name: 'BGS',
+    icon: '👁️',
+    tag: 'Fond',
+    clr: '#34d399',
+    desc: 'Background Subtraction (MOG2/KNN). Sépare sujet en mouvement du fond statique.',
+    pros: [
+      'Intensité globale du mouvement en une seule valeur',
+      'Très rapide — aucun calcul de vecteurs',
+      'Adapte dynamiquement son modèle de fond',
+      'Idéal pour détecter des périodes de repos / activité',
+    ],
+    cons: [
+      'Aucune information de direction ou de vitesse',
+      'Sensible aux ombres et aux changements d\'éclairage',
+      'Perd en précision si le fond change (caméra mobile)',
+      'Ne suit pas un objet spécifique — tout le mouvement est capté',
+    ],
+    scores: { precision: 2, vitesse: 5, robustesse: 2, deeplearing: 1, multisujet: 2, gpu: 1 },
+    usecase: 'Détection d\'activité globale, segmentation grossière, alarme mouvement',
+    complexity: 'Très faible',
+    gpu: false,
+    multiROI: false,
+    realtime: true,
+    depth3D: false,
+  },
+  {
+    id: 'tracker',
+    name: 'Tracker CSRT/KCF',
+    icon: '🎯',
+    tag: 'Suivi',
+    clr: '#fbbf24',
+    desc: 'Suivi d\'objet par apprentissage discriminatif (CSRT) ou corrélation (KCF).',
+    pros: [
+      'Suit un objet précis défini par ROI utilisateur',
+      'CSRT : robuste aux déformations (membres du corps)',
+      'KCF : traitement temps-réel CPU (<5ms/frame)',
+      'Produit trajectoire 2D et vitesse instantanée',
+    ],
+    cons: [
+      'Nécessite ROI manuelle initiale',
+      'Peut perdre la cible lors d\'occlusions',
+      'CSRT plus lent que KCF (20-50ms vs <5ms)',
+      'Dérive progressive sur longues séquences',
+    ],
+    scores: { precision: 4, vitesse: 4, robustesse: 4, deeplearing: 2, multisujet: 4, gpu: 1 },
+    usecase: 'Suivi d\'un membre précis, comptage de reps, analyse de cadence',
+    complexity: 'Faible',
+    gpu: false,
+    multiROI: true,
+    realtime: true,
+    depth3D: false,
+  },
+  {
+    id: 'raft_midas',
+    name: 'RAFT + MiDaS 3D',
+    icon: '🌐',
+    tag: '3D',
+    clr: '#f472b6',
+    desc: 'Trajectoire 3D : RAFT pour (x,y) + MiDaS monoculaire pour la profondeur z.',
+    pros: [
+      'Seule méthode fournissant une trajectoire 3D réelle',
+      'Profondeur relative estimée sans caméra stéréo',
+      'Visualisation interactive Plotly (orbite, zoom)',
+      'Combinaison optimale : RAFT précis + MiDaS robuste',
+    ],
+    cons: [
+      'Double modèle deep learning : RAFT + MiDaS (GPU requis)',
+      'Profondeur relative (non métrique) — calibration nécessaire pour valeurs absolues',
+      'Très lent sans GPU dédié (GeForce ≥ RTX 2060 recommandé)',
+      'Mémoire GPU importante : ~4GB minimum',
+    ],
+    scores: { precision: 5, vitesse: 1, robustesse: 4, deeplearing: 5, multisujet: 2, gpu: 5 },
+    usecase: 'Analyse 3D de gestes, biomécanique sportive, recherche académique',
+    complexity: 'Très élevée',
+    gpu: true,
+    multiROI: false,
+    realtime: false,
+    depth3D: true,
+  },
+  {
+    id: 'stride',
+    name: 'Stride adaptatif',
+    icon: '⚡',
+    tag: 'Optim',
+    clr: '#fb923c',
+    desc: 'Sélection automatique du pas d\'échantillonnage pour équilibrer vitesse et précision.',
+    pros: [
+      'Réduit le nombre de calculs de flux de 4-8×',
+      'S\'adapte automatiquement à la dynamique de la vidéo',
+      'Compatible avec tous les algorithmes de flux',
+      'Accélère RAFT sans perte visible de qualité',
+    ],
+    cons: [
+      'Peut manquer des pics courts si le stride est trop grand',
+      'Paramètre TARGET_DIFF à ajuster par type de vidéo',
+      'Non applicable seul — toujours combiné à un autre algo',
+      'Peut introduire des artéfacts temporels sur signaux rapides',
+    ],
+    scores: { precision: 2, vitesse: 5, robustesse: 3, deeplearing: 3, multisujet: 3, gpu: 1 },
+    usecase: 'Optimisation temps de calcul, vidéos longues, pipelines GPU/CPU mixtes',
+    complexity: 'Faible',
+    gpu: false,
+    multiROI: true,
+    realtime: true,
+    depth3D: false,
+  },
+];
+
+const RADAR_AXES = [
+  { key: 'precision',    label: 'Précision' },
+  { key: 'vitesse',      label: 'Vitesse' },
+  { key: 'robustesse',   label: 'Robustesse' },
+  { key: 'deeplearing',  label: 'Deep L.' },
+  { key: 'multisujet',   label: 'Multi-ROI' },
+  { key: 'gpu',          label: 'GPU util.' },
+];
+
+// ─────────────────────────────────────────────────────────────
+// STATE
+// ─────────────────────────────────────────────────────────────
+let selectedFeature = null;
+let vsSet = new Set();
+let videoFile = null;
+let videoMeta = { fps: 30, duration: 0, frames: 0 };
+let analysisRunning = false;
+let signalData = [];
+let smoothData = [];
+let peaks = [];
+let animFrame = null;
+
+// ─────────────────────────────────────────────────────────────
+// INIT
+// ─────────────────────────────────────────────────────────────
+function init() {
+  renderFeatureList();
+  setupUpload();
+}
+
+function renderFeatureList() {
+  const list = document.getElementById('featureList');
+  list.innerHTML = '';
+  FEATURES.forEach(f => {
+    const el = document.createElement('div');
+    el.className = 'feature-card' + (selectedFeature?.id === f.id ? ' selected' : '');
+    el.style.setProperty('--clr', f.clr);
+    el.dataset.id = f.id;
+    el.innerHTML = `
+      <div class="fc-header">
+        <div class="fc-badge" style="--clr:${f.clr}">${f.icon}</div>
+        <div class="fc-name">${f.name}</div>
+        <div class="fc-tag">${f.tag}</div>
+      </div>
+      <div class="fc-desc">${f.desc}</div>
+      <div class="fc-vs-btn ${vsSet.has(f.id) ? 'added' : ''}" onclick="toggleVs(event,'${f.id}')">
+        ${vsSet.has(f.id) ? '✓ VS' : '+ VS'}
+      </div>
+    `;
+    el.addEventListener('click', (e) => {
+      if (e.target.classList.contains('fc-vs-btn')) return;
+      selectFeature(f.id);
+    });
+    list.appendChild(el);
+  });
+}
+
+function selectFeature(id) {
+  selectedFeature = FEATURES.find(f => f.id === id);
+  renderFeatureList();
+  log(`Fonctionnalité sélectionnée : ${selectedFeature.name}`, 'info');
+  updateOverlayInfo();
+}
+
+function toggleVs(e, id) {
+  e.stopPropagation();
+  if (vsSet.has(id)) vsSet.delete(id);
+  else vsSet.add(id);
+  renderFeatureList();
+  renderVs();
+}
+
+function clearVs() {
+  vsSet.clear();
+  renderFeatureList();
+  renderVs();
+}
+
+// ─────────────────────────────────────────────────────────────
+// VIEW SWITCHING
+// ─────────────────────────────────────────────────────────────
+function switchView(v) {
+  document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
+  document.getElementById('view-' + v).classList.add('active');
+  document.querySelectorAll('.nav-tab').forEach((t, i) => {
+    t.classList.toggle('active', (i === 0 && v === 'analyze') || (i === 1 && v === 'vs'));
+  });
+  if (v === 'vs') renderVs();
+}
+
+// ─────────────────────────────────────────────────────────────
+// UPLOAD
+// ─────────────────────────────────────────────────────────────
+function setupUpload() {
+  const zone = document.getElementById('uploadZone');
+  const input = document.getElementById('fileInput');
+
+  input.addEventListener('change', e => {
+    if (e.target.files[0]) loadVideo(e.target.files[0]);
+  });
+  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault(); zone.classList.remove('drag');
+    if (e.dataTransfer.files[0]) loadVideo(e.dataTransfer.files[0]);
+  });
+}
+
+function loadVideo(file) {
+  videoFile = file;
+  const zone = document.getElementById('uploadZone');
+  zone.classList.add('has-file');
+  document.getElementById('filenameDisplay').textContent = file.name;
+
+  const video = document.createElement('video');
+  video.src = URL.createObjectURL(file);
+  video.onloadedmetadata = () => {
+    videoMeta.fps = 30;
+    videoMeta.duration = video.duration;
+    videoMeta.frames = Math.floor(video.duration * 30);
+    document.getElementById('m-total').textContent = videoMeta.frames;
+    log(`Vidéo chargée : ${file.name} — ${video.duration.toFixed(1)}s`, 'ok');
+    drawFirstFrame(video);
+  };
+}
+
+function drawFirstFrame(video) {
+  const canvas = document.getElementById('mainCanvas');
+  const ctx = canvas.getContext('2d');
+  const [w, h] = getRes();
+  canvas.width = w; canvas.height = h;
+  video.currentTime = 0;
+  video.onseeked = () => {
+    ctx.drawImage(video, 0, 0, w, h);
+    document.getElementById('canvasPlaceholder').style.display = 'none';
+    canvas.style.display = 'block';
+  };
+}
+
+function getRes() {
+  const val = document.getElementById('resSelect').value;
+  return val.split(',').map(Number);
+}
+
+function updateRes() {
+  const [w, h] = getRes();
+  document.getElementById('resVal').textContent = `${w}×${h}`;
+}
+
+function updateStride(v) {
+  document.getElementById('strideVal').textContent = v == 1 ? 'Auto' : v;
+}
+
+// ─────────────────────────────────────────────────────────────
+// LOG
+// ─────────────────────────────────────────────────────────────
+let startTime = Date.now();
+function log(msg, type = 'info') {
+  const panel = document.getElementById('logPanel');
+  const elapsed = ((Date.now() - startTime) / 1000).toFixed(0).padStart(2, '0');
+  const div = document.createElement('div');
+  div.className = `log-line ${type}`;
+  div.innerHTML = `<span class="ts">00:${elapsed}</span><span class="msg">${msg}</span>`;
+  panel.appendChild(div);
+  panel.scrollTop = panel.scrollHeight;
+}
+
+// ─────────────────────────────────────────────────────────────
+// ANALYSIS SIMULATION (browser-side demo)
+// ─────────────────────────────────────────────────────────────
+function runAnalysis() {
+  if (!selectedFeature) { log('Sélectionne une fonctionnalité d\'abord !', 'warn'); return; }
+  if (analysisRunning) return;
+  analysisRunning = true;
+
+  const btn = document.getElementById('runBtn');
+  btn.disabled = true; btn.textContent = '⏳ Analyse en cours...';
+
+  document.getElementById('progressWrap').style.display = 'block';
+
+  log(`Lancement : ${selectedFeature.name} — ${videoFile ? videoFile.name : 'vidéo de démo'}`, 'info');
+  log(`Résolution : ${getRes().join('×')} | Tracker : ${document.getElementById('trackerSelect').value}`, 'info');
+
+  // Simulate processing frames
+  const totalFrames = videoFile ? videoMeta.frames : 300;
+  let processed = 0;
+  signalData = [];
+  smoothData = [];
+  peaks = [];
+
+  const interval = setInterval(() => {
+    const batch = Math.floor(Math.random() * 12) + 5;
+    processed = Math.min(processed + batch, totalFrames);
+
+    // Generate synthetic signal based on feature
+    for (let i = 0; i < batch; i++) {
+      const t = (signalData.length / (videoFile ? videoMeta.fps : 30));
+      const base = generateSignal(t, selectedFeature.id);
+      signalData.push(base);
+    }
+
+    const pct = (processed / totalFrames * 100);
+    document.getElementById('progressFill').style.width = pct + '%';
+    document.getElementById('progressText').textContent =
+      `Traitement : ${processed} / ${totalFrames} frames (${pct.toFixed(0)}%)`;
+
+    if (processed >= totalFrames) {
+      clearInterval(interval);
+      finishAnalysis(totalFrames);
+    }
+  }, 60);
+}
+
+function generateSignal(t, featureId) {
+  // Simulate different signal characteristics per feature
+  const repFreq = 0.4; // ~0.4 reps/s = 24 reps/min
+  const base = Math.sin(2 * Math.PI * repFreq * t);
+  const noise = (Math.random() - 0.5);
+
+  const profiles = {
+    farneback:   base * 2.5 + noise * 0.8 + 1.2,
+    lk:          base * 2.0 + noise * 0.3 + 0.8,
+    raft:        base * 2.8 + noise * 0.15 + 1.0,
+    bgs:         Math.abs(base) * 180 + noise * 20 + 40,
+    tracker:     base * 30 + noise * 3 + 15,
+    raft_midas:  base * 3.2 + noise * 0.1 + 1.5,
+    stride:      base * 2.5 + noise * 0.6 + 1.1,
+  };
+  return Math.max(0, profiles[featureId] || (base * 2 + noise * 0.5 + 1));
+}
+
+function smoothSignal(sig, w) {
+  const out = [];
+  const half = Math.floor(w / 2);
+  for (let i = 0; i < sig.length; i++) {
+    let sum = 0, cnt = 0;
+    for (let j = Math.max(0, i - half); j <= Math.min(sig.length - 1, i + half); j++) {
+      sum += sig[j]; cnt++;
+    }
+    out.push(sum / cnt);
+  }
+  return out;
+}
+
+function findPeaks(sig, minDist, threshold) {
+  const ps = [];
+  for (let i = 1; i < sig.length - 1; i++) {
+    if (sig[i] > threshold && sig[i] > sig[i-1] && sig[i] > sig[i+1]) {
+      if (ps.length === 0 || i - ps[ps.length-1] >= minDist) {
+        ps.push(i);
+      }
+    }
+  }
+  return ps;
+}
+
+function finishAnalysis(totalFrames) {
+  const sgW = parseInt(document.getElementById('sgWindow').value);
+  const thrMult = parseFloat(document.getElementById('thrSlider').value);
+
+  smoothData = smoothSignal(signalData, sgW);
+
+  const mean = smoothData.reduce((a, b) => a + b, 0) / smoothData.length;
+  const std = Math.sqrt(smoothData.reduce((a, b) => a + (b - mean) ** 2, 0) / smoothData.length);
+  const threshold = mean + thrMult * std;
+
+  const fps = videoFile ? videoMeta.fps : 30;
+  peaks = findPeaks(smoothData, fps * 0.4, threshold);
+
+  const duration = totalFrames / fps;
+  const nbReps = peaks.length;
+  const cadence = nbReps / (duration / 60);
+
+  let avgDur = 0;
+  let fatigue = '—';
+  if (nbReps > 1) {
+    const diffs = [];
+    for (let i = 1; i < peaks.length; i++) diffs.push((peaks[i] - peaks[i-1]) / fps);
+    avgDur = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+    // fatigue: does duration increase over reps?
+    if (diffs.length > 2) {
+      const slope = (diffs[diffs.length-1] - diffs[0]) / diffs.length;
+      fatigue = slope > 0.05 ? '↑ Oui' : slope < -0.02 ? '↓ Non' : '≈ Stable';
+    }
+  }
+
+  const maxMag = Math.max(...smoothData);
+
+  document.getElementById('m-reps').textContent = nbReps;
+  document.getElementById('m-cadence').textContent = cadence.toFixed(1);
+  document.getElementById('m-dur').textContent = avgDur > 0 ? avgDur.toFixed(2) : '—';
+  document.getElementById('m-frames').textContent = totalFrames;
+  document.getElementById('m-mag').textContent = maxMag.toFixed(2);
+  document.getElementById('m-fatigue').textContent = fatigue;
+
+  document.getElementById('progressText').textContent = `✓ Analyse terminée — ${nbReps} répétitions détectées.`;
+
+  drawSignalChart(smoothData, signalData, peaks, threshold, fps);
+  drawRepDurChart(peaks, fps);
+  drawPhaseChart(signalData, fps);
+  updateOverlayInfo();
+
+  log(`✓ Terminé — ${nbReps} reps | ${cadence.toFixed(1)} reps/min | Fatigue: ${fatigue}`, 'ok');
+
+  const btn = document.getElementById('runBtn');
+  btn.disabled = false; btn.textContent = '▶ Relancer';
+  analysisRunning = false;
+}
+
+function updateOverlayInfo() {
+  if (!selectedFeature) return;
+  const info = document.getElementById('overlayInfo');
+  info.innerHTML = `
+    <div class="chip" style="color:${selectedFeature.clr};border-color:${selectedFeature.clr};background:color-mix(in srgb,${selectedFeature.clr} 10%,rgba(0,0,0,0.6))">
+      ${selectedFeature.icon} ${selectedFeature.name}
+    </div>
+    <div class="chip" style="color:var(--text);border-color:var(--border);background:rgba(0,0,0,0.5)">
+      ${selectedFeature.tag}
+    </div>
+  `;
+}
+
+// ─────────────────────────────────────────────────────────────
+// CHARTS
+// ─────────────────────────────────────────────────────────────
+function drawSignalChart(smooth, raw, peaksArr, threshold, fps) {
+  const canvas = document.getElementById('signalChart');
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.offsetWidth * devicePixelRatio;
+  canvas.height = 140 * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  const W = canvas.offsetWidth, H = 140;
+
+  ctx.clearRect(0, 0, W, H);
+
+  const maxVal = Math.max(...smooth) * 1.1;
+  const minVal = Math.min(0, Math.min(...smooth));
+  const scaleY = v => H - ((v - minVal) / (maxVal - minVal)) * (H - 20) - 10;
+  const scaleX = i => (i / (smooth.length - 1)) * W;
+
+  // grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth = 1;
+  for (let g = 0; g <= 4; g++) {
+    const y = 10 + g * (H - 20) / 4;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  // threshold
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = 'rgba(251,191,36,0.5)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, scaleY(threshold)); ctx.lineTo(W, scaleY(threshold));
+  ctx.stroke(); ctx.setLineDash([]);
+
+  // raw signal
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  raw.forEach((v, i) => i === 0 ? ctx.moveTo(scaleX(i), scaleY(v)) : ctx.lineTo(scaleX(i), scaleY(v)));
+  ctx.stroke();
+
+  // smooth gradient fill
+  const clr = selectedFeature?.clr || '#00e5ff';
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, clr + '40'); grad.addColorStop(1, clr + '00');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  smooth.forEach((v, i) => i === 0 ? ctx.moveTo(scaleX(i), scaleY(v)) : ctx.lineTo(scaleX(i), scaleY(v)));
+  ctx.lineTo(W, scaleY(0)); ctx.lineTo(0, scaleY(0)); ctx.closePath(); ctx.fill();
+
+  // smooth line
+  ctx.strokeStyle = clr; ctx.lineWidth = 2;
+  ctx.beginPath();
+  smooth.forEach((v, i) => i === 0 ? ctx.moveTo(scaleX(i), scaleY(v)) : ctx.lineTo(scaleX(i), scaleY(v)));
+  ctx.stroke();
+
+  // peaks
+  peaksArr.forEach(p => {
+    const x = scaleX(p), y = scaleY(smooth[p]);
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff3b6b';
+    ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+
+  // time axis
+  ctx.fillStyle = 'rgba(90,106,128,0.8)'; ctx.font = `${10 * devicePixelRatio / devicePixelRatio}px JetBrains Mono`;
+  const dur = smooth.length / fps;
+  for (let t = 0; t <= dur; t += Math.ceil(dur / 6)) {
+    const x = (t / dur) * W;
+    ctx.fillText(t.toFixed(0) + 's', x + 3, H - 2);
+  }
+}
+
+function drawRepDurChart(peaksArr, fps) {
+  const canvas = document.getElementById('repDurChart');
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.offsetWidth * devicePixelRatio;
+  canvas.height = 90 * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  const W = canvas.offsetWidth, H = 90;
+  ctx.clearRect(0, 0, W, H);
+
+  if (peaksArr.length < 2) {
+    ctx.fillStyle = 'rgba(90,106,128,0.5)';
+    ctx.font = '11px JetBrains Mono';
+    ctx.fillText('Pas assez de répétitions', 10, 48);
+    return;
+  }
+
+  const durs = [];
+  for (let i = 1; i < peaksArr.length; i++) durs.push((peaksArr[i] - peaksArr[i-1]) / fps);
+  const maxD = Math.max(...durs) * 1.2;
+  const avg = durs.reduce((a, b) => a + b, 0) / durs.length;
+  const barW = Math.max(4, (W - 20) / durs.length - 4);
+
+  durs.forEach((d, i) => {
+    const x = 10 + i * (W - 20) / durs.length;
+    const barH = (d / maxD) * (H - 20);
+    const isFatigue = d > avg * 1.2;
+    ctx.fillStyle = isFatigue ? '#ff3b6b' : '#00e5ff';
+    ctx.globalAlpha = 0.8;
+    ctx.fillRect(x, H - 10 - barH, barW, barH);
+  });
+  ctx.globalAlpha = 1;
+
+  // avg line
+  ctx.setLineDash([3, 3]);
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  const avgY = H - 10 - (avg / maxD) * (H - 20);
+  ctx.moveTo(10, avgY); ctx.lineTo(W - 10, avgY); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawPhaseChart(sig, fps) {
+  const canvas = document.getElementById('phaseChart');
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.offsetWidth * devicePixelRatio;
+  canvas.height = 90 * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  const W = canvas.offsetWidth, H = 90;
+  ctx.clearRect(0, 0, W, H);
+
+  // dy = derivative
+  const dy = [];
+  for (let i = 1; i < sig.length; i++) dy.push(sig[i] - sig[i-1]);
+
+  const maxAbs = Math.max(...dy.map(Math.abs)) * 1.2 || 1;
+  const midY = H / 2;
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, midY); ctx.lineTo(W, midY); ctx.stroke();
+
+  // fill up/down
+  for (let i = 1; i < dy.length; i++) {
+    const x1 = (i-1) / dy.length * W, x2 = i / dy.length * W;
+    const y1 = midY - (dy[i-1] / maxAbs) * (H/2 - 8);
+    const y2 = midY - (dy[i] / maxAbs) * (H/2 - 8);
+    ctx.beginPath();
+    ctx.moveTo(x1, midY); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x2, midY);
+    ctx.closePath();
+    ctx.fillStyle = dy[i] < 0 ? 'rgba(52,211,153,0.4)' : 'rgba(255,59,107,0.4)';
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  dy.forEach((v, i) => {
+    const x = i / dy.length * W;
+    const y = midY - (v / maxAbs) * (H/2 - 8);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+// ─────────────────────────────────────────────────────────────
+// VS VIEW
+// ─────────────────────────────────────────────────────────────
+function renderVs() {
+  const sel = [...vsSet].map(id => FEATURES.find(f => f.id === id)).filter(Boolean);
+  const empty = document.getElementById('vsEmpty');
+  const content = document.getElementById('vsContent');
+
+  if (sel.length < 2) {
+    empty.style.display = 'block'; content.style.display = 'none';
+    document.getElementById('vsTitle').innerHTML = 'Sélectionne des features <span class="vs">→</span> comparaison';
+    return;
+  }
+
+  empty.style.display = 'none'; content.style.display = 'flex';
+  content.style.flexDirection = 'column'; content.style.gap = '16px';
+
+  const names = sel.map(f => f.name).join(' <span class="vs">VS</span> ');
+  document.getElementById('vsTitle').innerHTML = names;
+
+  renderVsCards(sel);
+  renderRadar(sel);
+  renderTable(sel);
+}
+
+function renderVsCards(sel) {
+  const grid = document.getElementById('vsCards');
+  grid.innerHTML = '';
+  sel.forEach(f => {
+    const el = document.createElement('div');
+    el.className = 'vs-card anim';
+    el.style.setProperty('--clr', f.clr);
+    el.innerHTML = `
+      <div class="vc-head" style="--clr:${f.clr}">
+        <div class="vc-icon">${f.icon}</div>
+        <div>
+          <div class="vc-name">${f.name}</div>
+          <div style="font-size:.65rem;color:var(--muted)">${f.tag} — Complexité : ${f.complexity}</div>
+        </div>
+      </div>
+      <div class="vc-body">
+        <div class="vc-section">
+          <div class="vc-section-label">Points forts</div>
+          ${f.pros.map(p => `<div class="vc-point"><span class="ico" style="color:var(--accent4)">✓</span><span>${p}</span></div>`).join('')}
+        </div>
+        <div class="vc-section">
+          <div class="vc-section-label">Limites</div>
+          ${f.cons.map(c => `<div class="vc-point"><span class="ico" style="color:var(--accent2)">✗</span><span>${c}</span></div>`).join('')}
+        </div>
+        <div class="vc-section">
+          <div class="vc-section-label">Usage idéal</div>
+          <div class="vc-point"><span class="ico">🎯</span><span>${f.usecase}</span></div>
+        </div>
+      </div>
+    `;
+    grid.appendChild(el);
+  });
+}
+
+function renderRadar(sel) {
+  const canvas = document.getElementById('radarChart');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const cx = W / 2, cy = H / 2, R = 120;
+  const N = RADAR_AXES.length;
+  const angleStep = (Math.PI * 2) / N;
+
+  // grid
+  for (let ring = 1; ring <= 5; ring++) {
+    ctx.beginPath();
+    for (let i = 0; i <= N; i++) {
+      const a = i * angleStep - Math.PI / 2;
+      const r = (ring / 5) * R;
+      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1; ctx.stroke();
+  }
+
+  // axes + labels
+  RADAR_AXES.forEach(({ label }, i) => {
+    const a = i * angleStep - Math.PI / 2;
+    const x = cx + Math.cos(a) * R, y = cy + Math.sin(a) * R;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x, y);
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.stroke();
+
+    const lx = cx + Math.cos(a) * (R + 18), ly = cy + Math.sin(a) * (R + 18);
+    ctx.fillStyle = 'rgba(90,106,128,0.9)';
+    ctx.font = '10px JetBrains Mono';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, lx, ly);
+  });
+
+  // data
+  sel.forEach(f => {
+    ctx.beginPath();
+    RADAR_AXES.forEach(({ key }, i) => {
+      const a = i * angleStep - Math.PI / 2;
+      const val = (f.scores[key] || 0) / 5;
+      const x = cx + Math.cos(a) * R * val, y = cy + Math.sin(a) * R * val;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = f.clr + '25'; ctx.fill();
+    ctx.strokeStyle = f.clr; ctx.lineWidth = 2; ctx.stroke();
+  });
+
+  // legend
+  const legend = document.getElementById('radarLegend');
+  legend.innerHTML = '';
+  sel.forEach(f => {
+    const div = document.createElement('div');
+    div.className = 'rl-item';
+    div.innerHTML = `
+      <div class="rl-swatch" style="background:${f.clr}"></div>
+      <div>
+        <div class="rl-name">${f.icon} ${f.name}</div>
+        <div class="rl-label">Points forts</div>
+        <div class="rl-pros">${f.pros.slice(0, 2).map(p => '↑ ' + p).join('<br>')}</div>
+        <div class="rl-label" style="margin-top:6px">Limites</div>
+        <div class="rl-cons">${f.cons.slice(0, 2).map(c => '↓ ' + c).join('<br>')}</div>
+      </div>
+    `;
+    legend.appendChild(div);
+  });
+}
+
+function renderTable(sel) {
+  const head = document.getElementById('vsTableHead');
+  const body = document.getElementById('vsTableBody');
+
+  head.innerHTML = `<tr>
+    <th style="width:180px">Critère</th>
+    ${sel.map(f => `<th style="color:${f.clr}">${f.icon} ${f.name}</th>`).join('')}
+  </tr>`;
+
+  const rows = [
+    { label: 'Précision', key: 'precision', render: 'stars' },
+    { label: 'Vitesse CPU', key: 'vitesse', render: 'stars' },
+    { label: 'Robustesse', key: 'robustesse', render: 'stars' },
+    { label: 'Deep Learning', key: 'deeplearing', render: 'stars' },
+    { label: 'Multi-ROI', key: 'multisujet', render: 'stars' },
+    { label: 'GPU requis', key: 'gpu_req', render: 'badge', getter: f => f.gpu ? 'yes' : 'no' },
+    { label: 'Temps réel', key: 'rt', render: 'badge', getter: f => f.realtime ? 'yes' : 'no' },
+    { label: 'Trajectoire 3D', key: '3d', render: 'badge', getter: f => f.depth3D ? 'yes' : 'no' },
+    { label: 'Complexité', key: 'complexity', render: 'text', getter: f => f.complexity },
+    { label: 'Usage idéal', key: 'usecase', render: 'text', getter: f => f.usecase },
+  ];
+
+  body.innerHTML = rows.map(row => `
+    <tr>
+      <td class="row-label">${row.label}</td>
+      ${sel.map(f => {
+        if (row.render === 'stars') {
+          const sc = f.scores[row.key] || 0;
+          return `<td><div class="star-rating">${[1,2,3,4,5].map(s => `<span class="star ${s<=sc?'on':'off'}">★</span>`).join('')}</div></td>`;
+        } else if (row.render === 'badge') {
+          const v = row.getter(f);
+          const cls = v === 'yes' ? 'badge-yes' : 'badge-no';
+          const txt = v === 'yes' ? 'Oui' : 'Non';
+          return `<td><span class="badge-pill ${cls}">${txt}</span></td>`;
+        } else {
+          return `<td style="font-size:.68rem;color:var(--muted)">${row.getter(f)}</td>`;
+        }
+      }).join('')}
+    </tr>
+  `).join('');
+}
+
+// ─────────────────────────────────────────────────────────────
+// BOOT
+// ─────────────────────────────────────────────────────────────
+init();
+</script>
+</body>
+</html>

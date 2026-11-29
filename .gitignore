@@ -1,0 +1,24 @@
+# Environnements Python
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Poids de modèles (trop lourds pour Git — voir README, section « Modèles »)
+*.pth
+*.pt
+models/*
+!models/README.md
+
+# Fichiers temporaires
+*.tmp
+~$*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
